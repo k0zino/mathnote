@@ -42,6 +42,8 @@ interface ToolbarProps {
   onEraserRadiusChange: (radius: number) => void
   barrelEraser: boolean
   onBarrelEraserChange: (enabled: boolean) => void
+  penOnly: boolean
+  onPenOnlyChange: (enabled: boolean) => void
   onUndo: () => void
   onClear: () => void
 }
@@ -250,17 +252,21 @@ function StylePopover({ tool, style, align, onChange }: StylePopoverProps) {
 interface EraserPopoverProps {
   radius: number
   barrelEraser: boolean
+  penOnly: boolean
   align: 'left' | 'right'
   onChange: (radius: number) => void
   onBarrelEraserChange: (enabled: boolean) => void
+  onPenOnlyChange: (enabled: boolean) => void
 }
 
 function EraserPopover({
   radius,
   barrelEraser,
+  penOnly,
   align,
   onChange,
   onBarrelEraserChange,
+  onPenOnlyChange,
 }: EraserPopoverProps) {
   return (
     <div className={`tool-popover align-${align}`}>
@@ -300,6 +306,18 @@ function EraserPopover({
         />
         <span>笔杆侧键临时擦除</span>
       </label>
+
+      <label className="popover-check">
+        <input
+          type="checkbox"
+          checked={penOnly}
+          onChange={(event) => onPenOnlyChange(event.target.checked)}
+        />
+        <span>仅数位笔书写（忽略鼠标 / 手指）</span>
+      </label>
+      <p className="popover-hint">
+        数位板 / 数位屏通过 Pointer Events 传入压感与橡皮端；开启后只响应手写笔，防止手掌或鼠标误触。
+      </p>
     </div>
   )
 }
@@ -371,9 +389,11 @@ export function Toolbar(props: ToolbarProps) {
               <EraserPopover
                 radius={props.eraserRadius}
                 barrelEraser={props.barrelEraser}
+                penOnly={props.penOnly}
                 align={align}
                 onChange={props.onEraserRadiusChange}
                 onBarrelEraserChange={props.onBarrelEraserChange}
+                onPenOnlyChange={props.onPenOnlyChange}
               />
             )}
           </div>

@@ -357,6 +357,7 @@ export default function App() {
 
     engine.start()
     engine.setAccentColor(prefs.themeColor)
+    engine.setPenOnly(prefs.penOnly)
     const page = pagesRef.current[pageIndexRef.current]
     engine.loadStrokes(page.strokes, page.width, page.height)
 
@@ -389,6 +390,10 @@ export default function App() {
   useEffect(() => {
     engineRef.current?.setBarrelEraser(barrelEraser)
   }, [barrelEraser])
+
+  useEffect(() => {
+    engineRef.current?.setPenOnly(prefs.penOnly)
+  }, [prefs.penOnly])
 
   useEffect(() => {
     engineRef.current?.setZoom(zoom)
@@ -1004,6 +1009,10 @@ export default function App() {
             onEraserRadiusChange={setEraserRadius}
             barrelEraser={barrelEraser}
             onBarrelEraserChange={setBarrelEraser}
+            penOnly={prefs.penOnly}
+            onPenOnlyChange={(enabled) =>
+              setPrefs((prev) => (prev.penOnly === enabled ? prev : { ...prev, penOnly: enabled }))
+            }
             onUndo={() => engineRef.current?.undo()}
             onClear={() => engineRef.current?.clear()}
           />

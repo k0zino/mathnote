@@ -13,6 +13,8 @@ export interface RecentDocument {
 export interface AppPreferences {
   themeColor: string
   animations: boolean
+  /** 数位板模式：仅接受压感笔 / 橡皮端，忽略鼠标和手指，避免误触 */
+  penOnly: boolean
   brushes: Record<StrokeTool, ToolStyle>
   recents: RecentDocument[]
 }
@@ -25,6 +27,7 @@ export function defaultPreferences(): AppPreferences {
   return {
     themeColor: DEFAULT_THEME,
     animations: true,
+    penOnly: false,
     brushes: cloneToolStyles(),
     recents: [],
   }
@@ -71,6 +74,7 @@ export function loadPreferences(): AppPreferences {
         typeof parsed.themeColor === 'string' ? parsed.themeColor : defaults.themeColor,
       animations:
         typeof parsed.animations === 'boolean' ? parsed.animations : defaults.animations,
+      penOnly: typeof parsed.penOnly === 'boolean' ? parsed.penOnly : defaults.penOnly,
       brushes,
       recents: recents.slice(0, MAX_RECENTS),
     }
