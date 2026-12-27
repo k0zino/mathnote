@@ -15,6 +15,9 @@ import kotlin.math.roundToInt
 const val PAGE_WIDTH = 820f
 const val PAGE_HEIGHT = 1160f
 
+private const val STYLUS_BUTTON_MASK =
+    AndroidMotionEvent.BUTTON_STYLUS_PRIMARY or AndroidMotionEvent.BUTTON_STYLUS_SECONDARY
+
 enum class InkBrush(val id: Int, val label: String) {
     Pen(0, "压感笔"),
     Ballpoint(1, "圆珠笔"),
@@ -47,12 +50,28 @@ class InkSurfaceView @JvmOverloads constructor(
     var brush = InkBrush.Pen
     var inkColor = Color.rgb(35, 38, 43)
     var strokeSize = 1f
+
+    /** When true every pointer erases without changing the selected brush. */
+    var isEraserTool = false
+
+    /** When true finger touches are ignored for drawing and only a stylus (or mouse) can write. */
+    var stylusOnly = false
+
     var onStrokeFinished: ((List<InkStroke>) -> Unit)? = null
     var onPressureChanged: ((Float) -> Unit)? = null
+    var onErasingChanged: ((Boolean) -> Unit)? = null
 
     private val strokes = mutableListOf<InkStroke>()
     private var current: InkStroke? = null
     private var activePointerId = AndroidMotionEvent.INVALID_POINTER_ID
+    private var activeToolType = StylusToolTypes.UNKNOWN
+    private var activeErase = false
+    private var gestureMutated = false
+    private var erasingReported = false
+    private val palmGate = StylusPalmGate()
+    private var hasEraseCursor = false
+    private var eraseX = 0f
+    private var eraseY = 0f
     private var lastPressureTimestamp = 0L
     private var pageScale = 1f
     private var pageLeft = 0f
@@ -68,6 +87,15 @@ class InkSurfaceView @JvmOverloads constructor(
         strokeWidth = 1f
     }
     private val inkPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
+    private val eraserFillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = Color.argb(36, 70, 80, 100)
+        style = Paint.Style.FILL
+    }
+    private val eraserRingPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = Color.argb(170, 70, 80, 100)
+        style = Paint.Style.STROKE
+        strokeWidth = 2.5f
+    }
     private val path = Path()
 
     fun loadPage(
@@ -84,8 +112,7 @@ class InkSurfaceView @JvmOverloads constructor(
         loadedRevision = revision
         strokes.clear()
         strokes += pageStrokes.map(::copyInkStroke)
-        current = null
-        activePointerId = AndroidMotionEvent.INVALID_POINTER_ID
+        resetGestureState()
         parent.requestDisallowInterceptTouchEvent(false)
         onPressureChanged?.invoke(0f)
         invalidate()
@@ -111,6 +138,10 @@ class InkSurfaceView @JvmOverloads constructor(
         canvas.clipRect(0f, 0f, PAGE_WIDTH, PAGE_HEIGHT)
         for (stroke in strokes) drawStroke(canvas, stroke)
         current?.let { drawStroke(canvas, it) }
+        if (activeErase && hasEraseCursor) {
+            canvas.drawCircle(eraseX, eraseY, InkEraser.DEFAULT_RADIUS, eraserFillPaint)
+            canvas.drawCircle(eraseX, eraseY, InkEraser.DEFAULT_RADIUS, eraserRingPaint)
+        }
         canvas.restore()
         canvas.drawRect(pageLeft, pageTop, pageLeft + PAGE_WIDTH * pageScale,
             pageTop + PAGE_HEIGHT * pageScale, borderPaint)
@@ -119,43 +150,73 @@ class InkSurfaceView @JvmOverloads constructor(
     override fun onTouchEvent(event: AndroidMotionEvent): Boolean {
         when (event.actionMasked) {
             AndroidMotionEvent.ACTION_DOWN -> {
-                if (activePointerId != AndroidMotionEvent.INVALID_POINTER_ID) return true
                 val index = event.actionIndex
-                if (event.getToolType(index) == AndroidMotionEvent.TOOL_TYPE_FINGER && event.pointerCount > 1) {
-                    return false
+                val toolType = event.getToolType(index)
+                if (StylusToolTypes.isStylus(toolType)) {
+                    return handleStylusDown(event, index)
                 }
-                activePointerId = event.getPointerId(index)
-                current = InkStroke(mutableListOf(), inkColor, strokeSize, brush)
-                parent.requestDisallowInterceptTouchEvent(true)
-                addPoint(event, index, -1, true)
+                if (activePointerId != AndroidMotionEvent.INVALID_POINTER_ID) return true
+                if (StylusToolTypes.isFinger(toolType) &&
+                    (stylusOnly || palmGate.shouldRejectFinger(event.eventTime))
+                ) {
+                    return true
+                }
+                startGesture(event, index)
+                return true
+            }
+
+            AndroidMotionEvent.ACTION_POINTER_DOWN -> {
+                // A resting palm that went down first may already own the gesture; a stylus pointer
+                // appearing later always takes over and discards that unfinished finger stroke.
+                val index = event.actionIndex
+                if (StylusToolTypes.isStylus(event.getToolType(index))) {
+                    return handleStylusDown(event, index)
+                }
                 return true
             }
 
             AndroidMotionEvent.ACTION_MOVE -> {
+                if (activePointerId == AndroidMotionEvent.INVALID_POINTER_ID) return true
                 val index = event.findPointerIndex(activePointerId)
                 if (index < 0) return true
-                for (history in 0 until event.historySize) addPoint(event, index, history, false)
-                addPoint(event, index, -1, false)
+                val wantErase = shouldErase(event, index)
+                if (wantErase != activeErase) {
+                    switchGestureMode(wantErase, event, index)
+                    return true
+                }
+                if (activeErase) {
+                    for (history in 0 until event.historySize) {
+                        eraseAt(event.getHistoricalX(index, history), event.getHistoricalY(index, history))
+                    }
+                    eraseAt(event.getX(index), event.getY(index))
+                    invalidate()
+                } else {
+                    for (history in 0 until event.historySize) addPoint(event, index, history, false)
+                    addPoint(event, index, -1, false)
+                }
                 return true
             }
 
             AndroidMotionEvent.ACTION_UP -> {
                 val index = event.findPointerIndex(activePointerId)
                 if (index < 0) return true
-                finishStroke(event, index)
+                finishGesture(event, index)
                 return true
             }
 
             AndroidMotionEvent.ACTION_POINTER_UP -> {
                 val index = event.actionIndex
-                if (event.getPointerId(index) == activePointerId) finishStroke(event, index)
+                if (event.getPointerId(index) == activePointerId) finishGesture(event, index)
                 return true
             }
 
             AndroidMotionEvent.ACTION_CANCEL -> {
-                current = null
-                activePointerId = AndroidMotionEvent.INVALID_POINTER_ID
+                val stylus = StylusToolTypes.isStylus(activeToolType)
+                val mutated = gestureMutated
+                resetGestureState()
                 parent.requestDisallowInterceptTouchEvent(false)
+                if (stylus) palmGate.onStylusUp(event.eventTime)
+                if (mutated) onStrokeFinished?.invoke(snapshotStrokes())
                 invalidate()
                 return true
             }
@@ -163,16 +224,130 @@ class InkSurfaceView @JvmOverloads constructor(
         return super.onTouchEvent(event)
     }
 
-    private fun finishStroke(event: AndroidMotionEvent, index: Int) {
-        addPoint(event, index, -1, false)
-        current?.let {
-            if (it.points.isNotEmpty()) strokes += it
+    private fun handleStylusDown(event: AndroidMotionEvent, index: Int): Boolean {
+        palmGate.onStylusDown()
+        if (activePointerId != AndroidMotionEvent.INVALID_POINTER_ID) {
+            if (StylusToolTypes.isStylus(activeToolType)) return true
+            // Hand over from a finger/mouse gesture (for example a palm resting before the pen lands).
+            val mutated = gestureMutated
+            resetGestureState()
+            if (mutated) onStrokeFinished?.invoke(snapshotStrokes())
         }
+        startGesture(event, index)
+        return true
+    }
+
+    private fun startGesture(event: AndroidMotionEvent, index: Int) {
+        activePointerId = event.getPointerId(index)
+        activeToolType = event.getToolType(index)
+        gestureMutated = false
+        current = null
+        parent.requestDisallowInterceptTouchEvent(true)
+        activeErase = shouldErase(event, index)
+        if (activeErase) {
+            beginErasing()
+            eraseAt(event.getX(index), event.getY(index))
+        } else {
+            beginInk()
+            addPoint(event, index, -1, true)
+        }
+        invalidate()
+    }
+
+    private fun switchGestureMode(wantErase: Boolean, event: AndroidMotionEvent, index: Int) {
+        if (wantErase) {
+            // Stylus side button pressed mid-stroke: keep the ink drawn so far and start erasing.
+            current?.let {
+                if (it.points.isNotEmpty()) {
+                    strokes += it
+                    gestureMutated = true
+                }
+            }
+            current = null
+            activeErase = true
+            beginErasing()
+            eraseAt(event.getX(index), event.getY(index))
+        } else {
+            // Button released or temporary eraser tip lifted mid-gesture: resume writing.
+            activeErase = false
+            hasEraseCursor = false
+            beginInk()
+            addPoint(event, index, -1, true)
+        }
+        invalidate()
+    }
+
+    private fun finishGesture(event: AndroidMotionEvent, index: Int) {
+        val stylus = StylusToolTypes.isStylus(activeToolType)
+        if (activeErase) {
+            eraseAt(event.getX(index), event.getY(index))
+        } else {
+            addPoint(event, index, -1, false)
+            current?.let {
+                if (it.points.isNotEmpty()) {
+                    strokes += it
+                    gestureMutated = true
+                }
+            }
+            current = null
+        }
+        val mutated = gestureMutated
+        resetGestureState()
+        if (stylus) palmGate.onStylusUp(event.eventTime)
+        parent.requestDisallowInterceptTouchEvent(false)
+        if (mutated) onStrokeFinished?.invoke(snapshotStrokes())
+        invalidate()
+    }
+
+    private fun resetGestureState() {
         current = null
         activePointerId = AndroidMotionEvent.INVALID_POINTER_ID
-        parent.requestDisallowInterceptTouchEvent(false)
-        onStrokeFinished?.invoke(snapshotStrokes())
-        invalidate()
+        activeToolType = StylusToolTypes.UNKNOWN
+        activeErase = false
+        gestureMutated = false
+        hasEraseCursor = false
+        if (erasingReported) {
+            erasingReported = false
+            onErasingChanged?.invoke(false)
+        }
+    }
+
+    private fun shouldErase(event: AndroidMotionEvent, index: Int): Boolean {
+        if (isEraserTool) return true
+        return StylusToolTypes.wantsTemporaryErase(
+            event.getToolType(index),
+            (event.buttonState and STYLUS_BUTTON_MASK) != 0,
+        )
+    }
+
+    private fun beginErasing() {
+        hasEraseCursor = false
+        if (!erasingReported) {
+            erasingReported = true
+            onErasingChanged?.invoke(true)
+        }
+    }
+
+    private fun beginInk() {
+        current = InkStroke(mutableListOf(), inkColor, strokeSize, brush)
+        if (erasingReported) {
+            erasingReported = false
+            onErasingChanged?.invoke(false)
+        }
+    }
+
+    private fun eraseAt(rawX: Float, rawY: Float): Boolean {
+        val x = (rawX - pageLeft) / pageScale
+        val y = (rawY - pageTop) / pageScale
+        eraseX = x
+        eraseY = y
+        hasEraseCursor = true
+        val updated = InkEraser.erase(strokes, x, y)
+        if (updated === strokes) return false
+        strokes.clear()
+        strokes += updated
+        gestureMutated = true
+        return true
     }
 
     private fun addPoint(event: AndroidMotionEvent, index: Int, history: Int, first: Boolean) {
@@ -181,8 +356,8 @@ class InkSurfaceView @JvmOverloads constructor(
         val rawY = if (historical) event.getHistoricalY(index, history) else event.getY(index)
         val rawPressure = if (historical) event.getHistoricalPressure(index, history) else event.getPressure(index)
         val timestamp = if (historical) event.getHistoricalEventTime(history) else event.eventTime
-        val stylus = event.getToolType(index) == AndroidMotionEvent.TOOL_TYPE_STYLUS ||
-            event.getToolType(index) == AndroidMotionEvent.TOOL_TYPE_ERASER
+        val toolType = event.getToolType(index)
+        val stylus = StylusToolTypes.isStylus(toolType)
         var pressure = if (stylus) rawPressure.coerceIn(0.05f, 1f) else 0.5f
         if (first && pressure < 0.25f) pressure = 0.25f
         if (timestamp - lastPressureTimestamp >= 80) {

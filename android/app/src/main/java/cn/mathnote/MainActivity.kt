@@ -1,5 +1,6 @@
 package cn.mathnote
 
+import android.content.Context
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
@@ -17,7 +18,6 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.weight
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
@@ -73,6 +73,9 @@ private val inkColors = listOf(
 fun MathNoteApp() {
     val context = LocalContext.current
     val controller = remember { NotebookController(context) }
+    val preferences = remember {
+        context.applicationContext.getSharedPreferences("mathnote_settings", Context.MODE_PRIVATE)
+    }
     var inkView by remember { mutableStateOf<InkSurfaceView?>(null) }
     var brush by remember { mutableStateOf(InkBrush.Pen) }
     var strokeSize by remember { mutableFloatStateOf(1f) }
@@ -80,6 +83,9 @@ fun MathNoteApp() {
     var pressure by remember { mutableFloatStateOf(0f) }
     var revision by remember { mutableIntStateOf(0) }
     var selectingNotebook by remember { mutableStateOf(false) }
+    var eraserSelected by remember { mutableStateOf(false) }
+    var erasing by remember { mutableStateOf(false) }
+    var stylusOnly by remember { mutableStateOf(preferences.getBoolean("stylus_only", false)) }
 
     BackHandler(enabled = selectingNotebook) { selectingNotebook = false }
 
@@ -102,6 +108,18 @@ fun MathNoteApp() {
         return
     }
 
+    // NotebookController is plain Kotlin state and does not notify Compose by itself. Reading the
+    // revision here makes this screen (top bar, page controls, ink surface) recompose after every
+    // stroke, erase, undo/redo or page change.
+    val pageRevision = revision
+    val currentNotebook = controller.currentNotebook
+    val currentPage = controller.currentPage
+    val currentPageIndex = controller.currentPageIndex
+    val pageCount = currentNotebook.pages.size
+    val canUndo = controller.canUndo
+    val canRedo = controller.canRedo
+    val canClear = currentPage.strokes.isNotEmpty()
+
     Scaffold(
         topBar = {
             TopAppBar(
@@ -110,7 +128,7 @@ fun MathNoteApp() {
                 },
                 title = {
                     Text(
-                        controller.currentNotebook.name,
+                        currentNotebook.name,
                         style = MaterialTheme.typography.titleLarge,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
@@ -118,19 +136,19 @@ fun MathNoteApp() {
                 },
                 actions = {
                     TextButton(
-                        enabled = controller.canUndo,
+                        enabled = canUndo,
                         onClick = {
                             if (controller.undo()) revision++
                         },
                     ) { Text("撤销") }
                     TextButton(
-                        enabled = controller.canRedo,
+                        enabled = canRedo,
                         onClick = {
                             if (controller.redo()) revision++
                         },
                     ) { Text("重做") }
                     TextButton(
-                        enabled = controller.currentPage.strokes.isNotEmpty(),
+                        enabled = canClear,
                         onClick = {
                             controller.clearCurrentPage()
                             revision++
@@ -164,19 +182,22 @@ fun MathNoteApp() {
                             revision++
                         }
                         onPressureChanged = { pressure = it }
+                        onErasingChanged = { erasing = it }
                         inkView = this
                     }
                 },
                 update = { view ->
                     view.loadPage(
-                        controller.currentNotebookId,
-                        controller.currentPage.id,
-                        controller.currentPage.strokes,
-                        revision,
+                        currentNotebook.id,
+                        currentPage.id,
+                        currentPage.strokes,
+                        pageRevision,
                     )
                     view.brush = brush
                     view.strokeSize = strokeSize
                     view.inkColor = color.toArgb()
+                    view.isEraserTool = eraserSelected
+                    view.stylusOnly = stylusOnly
                 },
             )
 
@@ -191,24 +212,20 @@ fun MathNoteApp() {
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         TextButton(
-                            enabled = controller.currentPageIndex > 0,
+                            enabled = currentPageIndex > 0,
                             onClick = {
-                                controller.selectPage(
-                                    controller.currentNotebook.pages[controller.currentPageIndex - 1].id,
-                                )
+                                controller.selectPage(currentNotebook.pages[currentPageIndex - 1].id)
                                 revision++
                             },
                         ) { Text("上一页") }
                         Text(
-                            "第 ${controller.currentPageIndex + 1} / ${controller.currentNotebook.pages.size} 页",
+                            "第 ${currentPageIndex + 1} / $pageCount 页",
                             style = MaterialTheme.typography.labelLarge,
                         )
                         TextButton(
-                            enabled = controller.currentPageIndex < controller.currentNotebook.pages.lastIndex,
+                            enabled = currentPageIndex < pageCount - 1,
                             onClick = {
-                                controller.selectPage(
-                                    controller.currentNotebook.pages[controller.currentPageIndex + 1].id,
-                                )
+                                controller.selectPage(currentNotebook.pages[currentPageIndex + 1].id)
                                 revision++
                             },
                         ) { Text("下一页") }
@@ -222,7 +239,7 @@ fun MathNoteApp() {
                             revision++
                         }) { Text("新建页面") }
                         TextButton(
-                            enabled = controller.currentNotebook.pages.size > 1,
+                            enabled = pageCount > 1,
                             onClick = {
                                 controller.deleteCurrentPage()
                                 revision++
@@ -234,12 +251,28 @@ fun MathNoteApp() {
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        Text("笔刷", style = MaterialTheme.typography.labelLarge)
                         Text(
-                            "压力 ${(pressure * 100).roundToInt()}%",
-                            style = MaterialTheme.typography.labelMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            if (eraserSelected) "橡皮" else "笔刷",
+                            style = MaterialTheme.typography.labelLarge,
                         )
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            Text(
+                                if (erasing) "橡皮擦除中" else "压力 ${(pressure * 100).roundToInt()}%",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                            FilterChip(
+                                selected = stylusOnly,
+                                onClick = {
+                                    stylusOnly = !stylusOnly
+                                    preferences.edit().putBoolean("stylus_only", stylusOnly).apply()
+                                },
+                                label = { Text("仅手写笔") },
+                            )
+                        }
                     }
                     Row(
                         modifier = Modifier.horizontalScroll(rememberScrollState()),
@@ -247,11 +280,19 @@ fun MathNoteApp() {
                     ) {
                         InkBrush.entries.forEach { item ->
                             FilterChip(
-                                selected = brush == item,
-                                onClick = { brush = item },
+                                selected = !eraserSelected && brush == item,
+                                onClick = {
+                                    brush = item
+                                    eraserSelected = false
+                                },
                                 label = { Text(item.label) },
                             )
                         }
+                        FilterChip(
+                            selected = eraserSelected,
+                            onClick = { eraserSelected = true },
+                            label = { Text("橡皮") },
+                        )
                     }
                     Row(
                         modifier = Modifier.fillMaxWidth(),

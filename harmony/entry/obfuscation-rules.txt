@@ -1,0 +1,3 @@
+# Obfuscation is disabled in build-profile.json5 (enable: false).
+# Keep this file so the release build option resolves; add -keep rules here
+# before enabling obfuscation for NAPI / reflection-sensitive code.

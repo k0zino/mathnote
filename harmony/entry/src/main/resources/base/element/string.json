@@ -1,0 +1,16 @@
+{
+  "string": [
+    {
+      "name": "module_desc",
+      "value": "MathNote 手写数学笔记"
+    },
+    {
+      "name": "EntryAbility_desc",
+      "value": "手写数学笔记主界面"
+    },
+    {
+      "name": "EntryAbility_label",
+      "value": "MathNote"
+    }
+  ]
+}

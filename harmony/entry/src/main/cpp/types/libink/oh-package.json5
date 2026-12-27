@@ -1,0 +1,6 @@
+{
+  "name": "libink.so",
+  "types": "./index.d.ts",
+  "version": "1.0.0",
+  "description": "NAPI wrapper around the shared MathNote C++ ink core."
+}
