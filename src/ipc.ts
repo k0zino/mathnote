@@ -1,9 +1,36 @@
 export interface AiSettings {
   presetId: string
-  provider: 'openai' | 'anthropic'
+  /** 'codex' 走 Codex 的 ChatGPT 订阅后端（Responses 协议），不需要 API Key */
+  provider: 'openai' | 'anthropic' | 'codex'
   baseUrl: string
   model: string
   apiKey: string
+}
+
+export interface CodexStatus {
+  loggedIn: boolean
+  email?: string
+  plan?: string
+  accountId?: string
+  expiresAt?: number | null
+  needsRefresh?: boolean
+  canRefresh?: boolean
+  authFile?: string
+  error?: string | null
+  hint?: string | null
+}
+
+export interface CodexLoginStart {
+  id: string
+  authUrl: string
+  callbackReady: boolean
+}
+
+export interface CodexLoginState {
+  id: string
+  status: 'pending' | 'completed' | 'failed' | 'expired'
+  error: string | null
+  codex?: CodexStatus
 }
 
 export const DEFAULT_SETTINGS: AiSettings = {

@@ -1,8 +1,12 @@
-const { app, BrowserWindow, ipcMain, dialog, nativeTheme } = require('electron')
+const { app, BrowserWindow, ipcMain, dialog, nativeTheme, shell } = require('electron')
 const path = require('node:path')
 const fs = require('node:fs/promises')
 const { getSettings, setSettings } = require('./settings.cjs')
 const { streamChat } = require('./ai.cjs')
+const codexAuth = require('./codex-auth.cjs')
+
+// macOS 菜单栏 / 关于面板显示应用名（开发模式默认是 Electron）
+if (process.platform === 'darwin') app.setName('MathNote')
 
 // 应用是浅色 UI：同步 Chromium 原生控件/颜色提供器为浅色，
 // 否则系统深色模式下 WCO 按钮的悬停底色会是白色，在白色标题栏上不可见。
@@ -23,7 +27,10 @@ function createWindow() {
     // 自绘标题栏内容，窗口按钮由系统绘制（Window Controls Overlay）
     titleBarStyle: 'hidden',
     ...(process.platform === 'darwin'
-      ? {}
+      ? {
+          // 让红绿灯按钮在 40px 自定义标题栏里垂直居中
+          trafficLightPosition: { x: 14, y: 13 },
+        }
       : {
           titleBarOverlay: {
             // 不透明背景色：系统据此计算最小化/最大化的悬停底色
@@ -235,3 +242,38 @@ ipcMain.on('ai:cancel', (_event, { id }) => {
   activeChats.get(id)?.abort()
   activeChats.delete(id)
 })
+
+// ------------------------------------------------------------------ Codex 登录
+
+function codexResult(fn) {
+  return Promise.resolve()
+    .then(fn)
+    .then((data) => ({ ok: true, data }))
+    .catch((error) => ({ ok: false, error: String(error?.message || error) }))
+}
+
+ipcMain.handle('codex:status', () => codexResult(() => codexAuth.getCodexStatus()))
+
+ipcMain.handle('codex:login-start', () =>
+  codexResult(async () => {
+    const started = await codexAuth.startCodexLogin()
+    try {
+      await shell.openExternal(started.authUrl)
+    } catch {
+      // 浏览器没打开时用户仍可复制回调地址，手动完成
+    }
+    return started
+  }),
+)
+
+ipcMain.handle('codex:login-state', (_event, id) =>
+  codexResult(() => codexAuth.getCodexLoginState(id)),
+)
+
+ipcMain.handle('codex:login-submit', (_event, payload) =>
+  codexResult(() => codexAuth.submitCodexLogin(payload?.id, payload?.input)),
+)
+
+ipcMain.handle('codex:login-cancel', (_event, id) =>
+  codexResult(() => codexAuth.cancelCodexLogin(id)),
+)

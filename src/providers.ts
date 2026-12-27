@@ -18,7 +18,32 @@ export interface ProviderPreset {
 
 export const PROVIDER_GROUPS: ProviderGroup[] = ['推荐', '国内', '海外', '本地 / 自定义']
 
+export const CODEX_MODELS = [
+  'gpt-6.3-astra',
+  'gpt-6.2-astra',
+  'gpt-6.2-sol',
+  'gpt-6.1-sol',
+  'gpt-6.1-terra',
+  'gpt-6-astra',
+  'gpt-6-sol',
+  'gpt-6-luna',
+  'gpt-5.6-luna',
+  'gpt-5.6-sol',
+  'gpt-5.6-terra',
+]
+
 export const PROVIDERS: ProviderPreset[] = [
+  {
+    id: 'codex',
+    label: 'Codex（ChatGPT 订阅登录）',
+    group: '推荐',
+    protocol: 'codex',
+    baseUrl: 'https://chatgpt.com/backend-api/codex',
+    model: 'gpt-6.3-astra',
+    models: CODEX_MODELS,
+    vision: 'yes',
+    hint: '直接复用 Codex 的 ChatGPT 订阅登录（~/.codex/auth.json，与 codex CLI / pi / OpenCode 共用），无需 API Key，支持手写截图输入。登录、刷新和浏览器登录都在主进程完成。',
+  },
   {
     id: 'deepseek',
     label: 'DeepSeek（默认）',
@@ -327,6 +352,8 @@ export function resolveProvider(
 ): ProviderPreset {
   const byId = PROVIDERS.find((provider) => provider.id === settings.presetId)
   if (byId && byId.id !== 'custom') return byId
+
+  if (settings.provider === 'codex') return getProvider('codex')
 
   const normalized = settings.baseUrl.replace(/\/+$/, '')
   const byUrl = PROVIDERS.find(

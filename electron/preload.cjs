@@ -1,5 +1,15 @@
 const { contextBridge, ipcRenderer } = require('electron')
 
+/** 主进程把结果包成 { ok, data | error }，这里拆开并抛出干净的 Error */
+async function invokeCodex(channel, ...args) {
+  const result = await ipcRenderer.invoke(channel, ...args)
+  if (result && typeof result === 'object' && 'ok' in result) {
+    if (!result.ok) throw new Error(result.error || 'Codex 请求失败')
+    return result.data
+  }
+  return result
+}
+
 contextBridge.exposeInMainWorld('mathnote', {
   platform: process.platform,
 
@@ -13,6 +23,12 @@ contextBridge.exposeInMainWorld('mathnote', {
   openDocumentPath: (filePath) => ipcRenderer.invoke('document:open-path', filePath),
   confirmDiscard: () => ipcRenderer.invoke('dialog:confirm-discard'),
   setDocumentDirty: (dirty) => ipcRenderer.send('document:dirty', dirty),
+
+  codexStatus: () => invokeCodex('codex:status'),
+  codexLoginStart: () => invokeCodex('codex:login-start'),
+  codexLoginState: (id) => invokeCodex('codex:login-state', id),
+  codexLoginSubmit: (id, input) => invokeCodex('codex:login-submit', { id, input }),
+  codexLoginCancel: (id) => invokeCodex('codex:login-cancel', id),
 
   /**
    * 启动一次流式对话，返回取消函数。

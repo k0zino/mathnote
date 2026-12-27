@@ -39,8 +39,8 @@
 - Markdown + KaTeX 渲染，流式输出，可停止、复制原文
 - 自动兼容模型混用的 `\(...\)` / `\[...\]` / `$...$` / `$$...$$` 定界符，并展开成正确的 display block
 - 提示词预设、图片缩略图管理、面板最大化
-- 供应商预设：DeepSeek（默认）、OpenCode Go、OpenAI、Anthropic、Kimi、智谱 GLM、通义千问、硅基流动、火山方舟、百度千帆、腾讯混元、MiniMax、阶跃星辰、零一万物、魔搭、OpenRouter、Gemini、xAI、Mistral、Groq、Together、Ollama、LM Studio、自定义
-- OpenAI 兼容协议（DeepSeek / Kimi / 本地 vLLM / Ollama 等）+ Anthropic
+- 供应商预设：Codex（ChatGPT 订阅登录）、DeepSeek（默认）、OpenCode Go、OpenAI、Anthropic、Kimi、智谱 GLM、通义千问、硅基流动、火山方舟、百度千帆、腾讯混元、MiniMax、阶跃星辰、零一万物、魔搭、OpenRouter、Gemini、xAI、Mistral、Groq、Together、Ollama、LM Studio、自定义
+- OpenAI 兼容协议（DeepSeek / Kimi / 本地 vLLM / Ollama 等）+ Anthropic + Codex Responses（ChatGPT 订阅）
 - API 请求全部在主进程发出，密钥优先用系统密钥链加密保存
 
 **笔记库**
@@ -71,23 +71,40 @@
 
 ## 运行
 
+支持 macOS（arm64，已验证）、Linux 和 Windows。macOS 上：
+
 ```bash
 npm install
-# Electron 二进制如果因为网络没装上：
+# Electron 二进制如果因为网络 / npm 安装策略没装上：
 node node_modules/electron/install.js
 
-npm run dev        # Vite + Electron
+npm run dev        # Vite + Electron 开发模式
 npm run typecheck
 npm run build
 npm start          # 生产模式（需先 build）
-npm run test:ai    # 本地 mock SSE，验证两种 AI 协议
+npm run test:ai    # 本地 mock SSE，验证 OpenAI / Anthropic / Codex 协议
+npm run test:codex # 验证 Codex 登录状态、令牌刷新写回、OAuth 回调
 npm run test:latex # 验证公式定界符归一化
 npm run test:ink   # 验证笔刷压感与荧光笔形状
 ```
 
-`test-assets/sample-homework.pdf` 是两页的测试作业，可直接拖进「导入 PDF」。
+macOS 标题栏使用自绘内容 + 系统红绿灯按钮（`hidden` + `trafficLightPosition`），
+快捷键同时接受 `Ctrl` 和 `⌘`。`test-assets/sample-homework.pdf` 是两页的测试作业，可直接拖进「导入 PDF」。
+
+### 打包 macOS 应用
+
+```bash
+npm run package:mac
+# 产物：release/MathNote-0.1.0-mac-arm64.dmg 和 release/MathNote-0.1.0-mac-arm64.zip
+```
+
+没有 Apple Developer ID 时，`scripts/after-pack.cjs` 会对 `.app` 做 ad-hoc 签名，
+本机构建的 DMG / zip 可以直接打开运行；从网上下载的副本首次打开需要右键「打开」，
+或执行 `xattr -dr com.apple.quarantine /Applications/MathNote.app`。要分发给别人请配置 Developer ID 签名和公证。
 
 ## 快捷键
+
+`Ctrl` 在 macOS 上也接受 `⌘`。
 
 | 键 | 动作 |
 |---|---|
@@ -101,11 +118,15 @@ npm run test:ink   # 验证笔刷压感与荧光笔形状
 
 ## AI 配置
 
-右上角齿轮 → 选供应商，Base URL / 模型会自动填好，再填 API Key。
+右上角齿轮 → 选供应商，Base URL / 模型会自动填好，再填 API Key（Codex 不需要）。
 
-- 预设覆盖 OpenAI、Anthropic、DeepSeek（默认）、OpenCode Go、Kimi、智谱 GLM、通义千问、硅基流动、火山方舟、百度千帆、腾讯混元、MiniMax、阶跃星辰、零一万物、魔搭、OpenRouter、Gemini、xAI、Mistral、Groq、Together、Ollama、LM Studio、自定义。
+- **Codex（ChatGPT 订阅登录）**：不需要 API Key，直接复用 Codex 的 ChatGPT 订阅登录。读取 `~/.codex/auth.json`（或 `$CODEX_HOME/auth.json`），和 `codex` CLI / pi / OpenCode 共用同一份登录与订阅额度；`codex login` 已登录的话选中即可用。
+  - 设置里会显示账号邮箱、套餐与令牌有效期；没有登录时可点「登录 Codex」，会打开浏览器完成 ChatGPT OAuth（PKCE + `http://localhost:1455/auth/callback`），写回同一份 `auth.json`。浏览器没自动跳回时可把完整回调地址粘贴到设置里手动提交。
+  - 令牌过期会在发请求前自动刷新；遇到 401 会强制刷新并重试一次；刷新后的 `access_token` / `refresh_token` / `id_token` 原子写回 `auth.json`，保留其它字段。
+  - 走 Codex 后端的 Responses 协议（`https://chatgpt.com/backend-api/codex/responses`，SSE 流式），支持 `input_image` 图片输入。默认模型 `gpt-6.3-astra`，内置列表与 pi 一致的 Codex 可用模型。
+- 预设覆盖 Codex、OpenAI、Anthropic、DeepSeek（默认）、OpenCode Go、Kimi、智谱 GLM、通义千问、硅基流动、火山方舟、百度千帆、腾讯混元、MiniMax、阶跃星辰、零一万物、魔搭、OpenRouter、Gemini、xAI、Mistral、Groq、Together、Ollama、LM Studio、自定义。
 - **必须使用支持图片输入的多模态模型**，否则看不懂手写截图；设置里会标出每个预设的视觉能力。
-- DeepSeek 官方 API 的图片支持随版本变化，发截图报错时改用 OpenCode Go / OpenRouter / 硅基流动里的 VL 模型。
+- DeepSeek 官方 API 的图片支持随版本变化，发截图报错时改用 Codex / OpenCode Go / OpenRouter / 硅基流动里的 VL 模型。
 - OpenCode Go 使用 `https://opencode.ai/inference/go/openai/v1`，应用会自动附带 `x-opencode-session` 会话头与 MathNote 的 User-Agent。
 - Ollama 等本地服务可以留空 API Key。
 
@@ -124,7 +145,7 @@ sudo pacman -U packaging/mathnote-0.1.0-1-x86_64.pkg.tar.zst
 
 ```
 android/         原生 Android：Material 3、MotionEvent 压感、C++ 共享笔迹内核
-electron/        主进程：窗口、文件、设置、AI 流式请求
+electron/        主进程：窗口、文件、设置、AI 流式请求、Codex 登录（codex-auth.cjs）
 packaging/       PKGBUILD、桌面入口、图标、pacman 打包
 scripts/         dev 启动器、AI 协议测试、pacman 打包脚本
 src/

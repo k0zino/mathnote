@@ -9,11 +9,13 @@
     "build": "vite build",
     "typecheck": "tsc --noEmit",
     "test:ai": "node scripts/test-ai.cjs",
+    "test:codex": "node scripts/test-codex-auth.cjs",
     "test:latex": "node scripts/test-latex.mjs",
     "test:ink": "node scripts/test-ink.mjs",
     "test:android-core": "bash android/core/test.sh",
     "package:pacman": "bash scripts/package-pacman.sh",
     "package:win": "npm run build && electron-builder --win portable --x64",
+    "package:mac": "npm run build && electron-builder --mac",
     "start": "electron ."
   },
   "dependencies": {
@@ -47,6 +49,26 @@
       "dist/**/*",
       "electron/**/*"
     ],
+    "afterPack": "scripts/after-pack.cjs",
+    "mac": {
+      "icon": "packaging/icon.png",
+      "category": "public.app-category.education",
+      "target": [
+        {
+          "target": "dmg",
+          "arch": [
+            "arm64"
+          ]
+        },
+        {
+          "target": "zip",
+          "arch": [
+            "arm64"
+          ]
+        }
+      ],
+      "artifactName": "MathNote-${version}-mac-${arch}.${ext}"
+    },
     "win": {
       "icon": "packaging/icon.png",
       "target": [

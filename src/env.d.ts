@@ -1,4 +1,11 @@
-import type { ChatHandlers, ChatRequest, AiSettings } from './ipc'
+import type {
+  ChatHandlers,
+  ChatRequest,
+  AiSettings,
+  CodexLoginStart,
+  CodexLoginState,
+  CodexStatus,
+} from './ipc'
 
 export {}
 
@@ -27,6 +34,11 @@ declare global {
       } | null>
       confirmDiscard: () => Promise<boolean>
       setDocumentDirty: (dirty: boolean) => void
+      codexStatus: () => Promise<CodexStatus>
+      codexLoginStart: () => Promise<CodexLoginStart>
+      codexLoginState: (id: string) => Promise<CodexLoginState>
+      codexLoginSubmit: (id: string, input: string) => Promise<CodexLoginState>
+      codexLoginCancel: (id: string) => Promise<boolean>
       chat: (request: ChatRequest, handlers: ChatHandlers) => () => void
       windowControls: {
         minimize: () => void
