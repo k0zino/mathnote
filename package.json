@@ -13,6 +13,7 @@
     "test:latex": "node scripts/test-latex.mjs",
     "test:ink": "node scripts/test-ink.mjs",
     "test:android-core": "bash android/core/test.sh",
+    "test:harmony-core": "bash harmony/tools/host_test/run_host_test.sh",
     "package:pacman": "bash scripts/package-pacman.sh",
     "package:win": "npm run build && electron-builder --win portable --x64",
     "package:mac": "npm run build && electron-builder --mac",

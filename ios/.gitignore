@@ -1,0 +1,11 @@
+# Xcode user state
+xcuserdata/
+*.xcuserstate
+*.xcuserdatad/
+
+# Local build output (project builds use /Volumes/data/toolchains/ios/DerivedData)
+DerivedData/
+build/
+
+# macOS
+.DS_Store

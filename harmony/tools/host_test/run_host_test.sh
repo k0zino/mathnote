@@ -7,7 +7,7 @@ HERE="$(cd "$(dirname "$0")" && pwd)"
 HARMONY_ROOT="$(cd "$HERE/../.." && pwd)"
 REPO_ROOT="$(cd "$HARMONY_ROOT/.." && pwd)"
 CORE_DIR="$REPO_ROOT/android/core"
-OUT_DIR="${MATHNOTE_HOST_TEST_OUT:-/Volumes/data/toolchains/harmony/host-test-build}"
+OUT_DIR="${MATHNOTE_HOST_TEST_OUT:-${TMPDIR:-/tmp}/mathnote-harmony-host-test}"
 CXX="${CXX:-c++}"
 
 mkdir -p "$OUT_DIR"

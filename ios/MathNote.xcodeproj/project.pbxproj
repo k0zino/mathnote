@@ -1,0 +1,486 @@
+// !$*UTF8*$!
+{
+	archiveVersion = 1;
+	classes = {
+	};
+	objectVersion = 77;
+	objects = {
+
+/* Begin PBXBuildFile section */
+		04DE99A5BB34133DF218BE87 /* NotebookStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5F1EB81911E0779636AF397E /* NotebookStore.swift */; };
+		0961A1B1E8D40B91C42CD905 /* ToolSettings.swift in Sources */ = {isa = PBXBuildFile; fileRef = 153197CBC964A0EC4C7AACD5 /* ToolSettings.swift */; };
+		0CEFF43E9399D588CA07BFAF /* InkColor.swift in Sources */ = {isa = PBXBuildFile; fileRef = F0791006E9BCE76589BCBE63 /* InkColor.swift */; };
+		1FFD393227C318BC6B80AD1C /* ToolSettingsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = AF788BD100AA9082A2D6638B /* ToolSettingsView.swift */; };
+		2FC26CEF0CBE57FC60508A2E /* NotebookController.swift in Sources */ = {isa = PBXBuildFile; fileRef = DC7A789BEC17B61CEBE240E5 /* NotebookController.swift */; };
+		331C279144F02FFD096CB476 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = 969206EB05114231446D7A24 /* Assets.xcassets */; };
+		33A739A95118B942FA15A4DB /* Theme.swift in Sources */ = {isa = PBXBuildFile; fileRef = 98D80787D7829E260B4BF000 /* Theme.swift */; };
+		3951463FCD1C4382C367E189 /* MathNoteApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = 992504FCA897F265CF68FAE6 /* MathNoteApp.swift */; };
+		4327D25DAAD59AF6206400AF /* InkModels.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3C06CAE5D421FC78EC3CF68F /* InkModels.swift */; };
+		55CC8285C58D9D7DD6A23A49 /* ink_core.cpp in Sources */ = {isa = PBXBuildFile; fileRef = F041446CFACD137F2E0A9000 /* ink_core.cpp */; };
+		613BF7C478B096EF96BD511F /* ColorHex.swift in Sources */ = {isa = PBXBuildFile; fileRef = F13FEF0F8C8B35773B5D89CB /* ColorHex.swift */; };
+		61EF5B7E38385F05EFA434A5 /* InkRenderer.swift in Sources */ = {isa = PBXBuildFile; fileRef = D489A6F8C4A6B80885DB4775 /* InkRenderer.swift */; };
+		62BF600A7F1B959E3D4FA34A /* PageBar.swift in Sources */ = {isa = PBXBuildFile; fileRef = DCF4C0990DA8829AD0B2B3CC /* PageBar.swift */; };
+		66C49F388E8EA4523F997E0C /* ToolPalette.swift in Sources */ = {isa = PBXBuildFile; fileRef = 080CC1AFD916282D6DCCD67D /* ToolPalette.swift */; };
+		80C5953DE99D6A64F069290A /* InkCanvasRepresentable.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7E7668853AC869B8CB4AE097 /* InkCanvasRepresentable.swift */; };
+		939F29E7BCE0F31421362518 /* LibraryView.swift in Sources */ = {isa = PBXBuildFile; fileRef = FF3BB88C3A540ABA317FD36E /* LibraryView.swift */; };
+		AA9222342D8E94831F1F0A02 /* InkCanvasView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2A42E42A6CE1B09B007913BA /* InkCanvasView.swift */; };
+		B1185C392503DC61CA9A2FDD /* EditorView.swift in Sources */ = {isa = PBXBuildFile; fileRef = B361FE3C36F0E6D0A09F5786 /* EditorView.swift */; };
+		E13EA7255AA53E690AFA68E1 /* InkEngineBridge.mm in Sources */ = {isa = PBXBuildFile; fileRef = BE4CFEEDA767E801AD0C6BC5 /* InkEngineBridge.mm */; };
+		E24F85BE8108F99CAFCB2F6D /* ThumbnailView.swift in Sources */ = {isa = PBXBuildFile; fileRef = EFB69B6BD3533EF56BF8A6A7 /* ThumbnailView.swift */; };
+		EAB1B496BEEB8D9B22A9CD88 /* RootView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 806333494562D602C2587640 /* RootView.swift */; };
+		EC05FDBBBDD2AE1D7017040D /* SharedComponents.swift in Sources */ = {isa = PBXBuildFile; fileRef = A70EC6B17E00C1812A938A34 /* SharedComponents.swift */; };
+/* End PBXBuildFile section */
+
+/* Begin PBXFileReference section */
+		080CC1AFD916282D6DCCD67D /* ToolPalette.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ToolPalette.swift; sourceTree = "<group>"; };
+		153197CBC964A0EC4C7AACD5 /* ToolSettings.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ToolSettings.swift; sourceTree = "<group>"; };
+		2A42E42A6CE1B09B007913BA /* InkCanvasView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = InkCanvasView.swift; sourceTree = "<group>"; };
+		3C06CAE5D421FC78EC3CF68F /* InkModels.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = InkModels.swift; sourceTree = "<group>"; };
+		49017659A6CCE4B240426548 /* MathNote-Bridging-Header.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = "MathNote-Bridging-Header.h"; sourceTree = "<group>"; };
+		5F1EB81911E0779636AF397E /* NotebookStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NotebookStore.swift; sourceTree = "<group>"; };
+		6052C34C637C9CC0F0624264 /* MathNote.app */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.application; path = MathNote.app; sourceTree = BUILT_PRODUCTS_DIR; };
+		7E7668853AC869B8CB4AE097 /* InkCanvasRepresentable.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = InkCanvasRepresentable.swift; sourceTree = "<group>"; };
+		806333494562D602C2587640 /* RootView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RootView.swift; sourceTree = "<group>"; };
+		969206EB05114231446D7A24 /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
+		98D80787D7829E260B4BF000 /* Theme.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Theme.swift; sourceTree = "<group>"; };
+		992504FCA897F265CF68FAE6 /* MathNoteApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MathNoteApp.swift; sourceTree = "<group>"; };
+		A70EC6B17E00C1812A938A34 /* SharedComponents.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SharedComponents.swift; sourceTree = "<group>"; };
+		ACEF273AF4159967A79FE338 /* InkEngineBridge.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = InkEngineBridge.h; sourceTree = "<group>"; };
+		AF788BD100AA9082A2D6638B /* ToolSettingsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ToolSettingsView.swift; sourceTree = "<group>"; };
+		B361FE3C36F0E6D0A09F5786 /* EditorView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = EditorView.swift; sourceTree = "<group>"; };
+		BE4CFEEDA767E801AD0C6BC5 /* InkEngineBridge.mm */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.cpp.objcpp; path = InkEngineBridge.mm; sourceTree = "<group>"; };
+		D489A6F8C4A6B80885DB4775 /* InkRenderer.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = InkRenderer.swift; sourceTree = "<group>"; };
+		DC7A789BEC17B61CEBE240E5 /* NotebookController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NotebookController.swift; sourceTree = "<group>"; };
+		DCF4C0990DA8829AD0B2B3CC /* PageBar.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PageBar.swift; sourceTree = "<group>"; };
+		EFB69B6BD3533EF56BF8A6A7 /* ThumbnailView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ThumbnailView.swift; sourceTree = "<group>"; };
+		F041446CFACD137F2E0A9000 /* ink_core.cpp */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.cpp.cpp; path = ink_core.cpp; sourceTree = "<group>"; };
+		F0791006E9BCE76589BCBE63 /* InkColor.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = InkColor.swift; sourceTree = "<group>"; };
+		F13FEF0F8C8B35773B5D89CB /* ColorHex.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ColorHex.swift; sourceTree = "<group>"; };
+		FF3BB88C3A540ABA317FD36E /* LibraryView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LibraryView.swift; sourceTree = "<group>"; };
+		FFC9D77D5CED3BED292FD90C /* ink_core.hpp */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.cpp.h; path = ink_core.hpp; sourceTree = "<group>"; };
+/* End PBXFileReference section */
+
+/* Begin PBXGroup section */
+		01A16F9030481FE3DC746971 /* App */ = {
+			isa = PBXGroup;
+			children = (
+				992504FCA897F265CF68FAE6 /* MathNoteApp.swift */,
+				806333494562D602C2587640 /* RootView.swift */,
+			);
+			path = App;
+			sourceTree = "<group>";
+		};
+		0B22E8A3CF992891E223957E = {
+			isa = PBXGroup;
+			children = (
+				166CF70063F5414CDEC98288 /* MathNote */,
+				7FF63E2015189848BFDA0A1B /* mathnote */,
+				A00CBAD5BC47FC59E5B74E6F /* Products */,
+			);
+			sourceTree = "<group>";
+		};
+		166CF70063F5414CDEC98288 /* MathNote */ = {
+			isa = PBXGroup;
+			children = (
+				969206EB05114231446D7A24 /* Assets.xcassets */,
+				01A16F9030481FE3DC746971 /* App */,
+				F84B946ACAA57C40E9E385A7 /* Ink */,
+				6687B81F8D81590258900FD3 /* Model */,
+				716F37835B5BAC3F6DE4B153 /* UI */,
+			);
+			path = MathNote;
+			sourceTree = "<group>";
+		};
+		513CB4DF5D00984AC1E89084 /* android */ = {
+			isa = PBXGroup;
+			children = (
+				75619BB1B343009314A142A3 /* SharedCore */,
+			);
+			path = android;
+			sourceTree = "<group>";
+		};
+		6687B81F8D81590258900FD3 /* Model */ = {
+			isa = PBXGroup;
+			children = (
+				F13FEF0F8C8B35773B5D89CB /* ColorHex.swift */,
+				F0791006E9BCE76589BCBE63 /* InkColor.swift */,
+				3C06CAE5D421FC78EC3CF68F /* InkModels.swift */,
+				DC7A789BEC17B61CEBE240E5 /* NotebookController.swift */,
+				5F1EB81911E0779636AF397E /* NotebookStore.swift */,
+				98D80787D7829E260B4BF000 /* Theme.swift */,
+				153197CBC964A0EC4C7AACD5 /* ToolSettings.swift */,
+			);
+			path = Model;
+			sourceTree = "<group>";
+		};
+		716F37835B5BAC3F6DE4B153 /* UI */ = {
+			isa = PBXGroup;
+			children = (
+				B361FE3C36F0E6D0A09F5786 /* EditorView.swift */,
+				FF3BB88C3A540ABA317FD36E /* LibraryView.swift */,
+				DCF4C0990DA8829AD0B2B3CC /* PageBar.swift */,
+				A70EC6B17E00C1812A938A34 /* SharedComponents.swift */,
+				EFB69B6BD3533EF56BF8A6A7 /* ThumbnailView.swift */,
+				080CC1AFD916282D6DCCD67D /* ToolPalette.swift */,
+				AF788BD100AA9082A2D6638B /* ToolSettingsView.swift */,
+			);
+			path = UI;
+			sourceTree = "<group>";
+		};
+		75619BB1B343009314A142A3 /* SharedCore */ = {
+			isa = PBXGroup;
+			children = (
+				F041446CFACD137F2E0A9000 /* ink_core.cpp */,
+				FFC9D77D5CED3BED292FD90C /* ink_core.hpp */,
+			);
+			name = SharedCore;
+			path = core;
+			sourceTree = "<group>";
+		};
+		7FF63E2015189848BFDA0A1B /* mathnote */ = {
+			isa = PBXGroup;
+			children = (
+				513CB4DF5D00984AC1E89084 /* android */,
+			);
+			name = mathnote;
+			path = ..;
+			sourceTree = "<group>";
+		};
+		A00CBAD5BC47FC59E5B74E6F /* Products */ = {
+			isa = PBXGroup;
+			children = (
+				6052C34C637C9CC0F0624264 /* MathNote.app */,
+			);
+			name = Products;
+			sourceTree = "<group>";
+		};
+		F84B946ACAA57C40E9E385A7 /* Ink */ = {
+			isa = PBXGroup;
+			children = (
+				7E7668853AC869B8CB4AE097 /* InkCanvasRepresentable.swift */,
+				2A42E42A6CE1B09B007913BA /* InkCanvasView.swift */,
+				ACEF273AF4159967A79FE338 /* InkEngineBridge.h */,
+				BE4CFEEDA767E801AD0C6BC5 /* InkEngineBridge.mm */,
+				D489A6F8C4A6B80885DB4775 /* InkRenderer.swift */,
+				49017659A6CCE4B240426548 /* MathNote-Bridging-Header.h */,
+			);
+			path = Ink;
+			sourceTree = "<group>";
+		};
+/* End PBXGroup section */
+
+/* Begin PBXNativeTarget section */
+		81C6F43CA949F63ABD323509 /* MathNote */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = 5D37E4FD4A8CE39BFD816727 /* Build configuration list for PBXNativeTarget "MathNote" */;
+			buildPhases = (
+				5E4D1C73685E4948E4493711 /* Sources */,
+				F707061A09B3585F38454D47 /* Resources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			name = MathNote;
+			packageProductDependencies = (
+			);
+			productName = MathNote;
+			productReference = 6052C34C637C9CC0F0624264 /* MathNote.app */;
+			productType = "com.apple.product-type.application";
+		};
+/* End PBXNativeTarget section */
+
+/* Begin PBXProject section */
+		B262032BF5C54B17599ADF71 /* Project object */ = {
+			isa = PBXProject;
+			attributes = {
+				BuildIndependentTargetsInParallel = YES;
+				LastUpgradeCheck = 2700;
+				TargetAttributes = {
+					81C6F43CA949F63ABD323509 = {
+						ProvisioningStyle = Automatic;
+					};
+				};
+			};
+			buildConfigurationList = 85336B7B66D205258F9F63FF /* Build configuration list for PBXProject "MathNote" */;
+			developmentRegion = "zh-Hans";
+			hasScannedForEncodings = 0;
+			knownRegions = (
+				Base,
+				"zh-Hans",
+			);
+			mainGroup = 0B22E8A3CF992891E223957E;
+			minimizedProjectReferenceProxies = 1;
+			preferredProjectObjectVersion = 77;
+			productRefGroup = A00CBAD5BC47FC59E5B74E6F /* Products */;
+			projectDirPath = "";
+			projectRoot = "";
+			targets = (
+				81C6F43CA949F63ABD323509 /* MathNote */,
+			);
+		};
+/* End PBXProject section */
+
+/* Begin PBXResourcesBuildPhase section */
+		F707061A09B3585F38454D47 /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				331C279144F02FFD096CB476 /* Assets.xcassets in Resources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXResourcesBuildPhase section */
+
+/* Begin PBXSourcesBuildPhase section */
+		5E4D1C73685E4948E4493711 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				613BF7C478B096EF96BD511F /* ColorHex.swift in Sources */,
+				B1185C392503DC61CA9A2FDD /* EditorView.swift in Sources */,
+				80C5953DE99D6A64F069290A /* InkCanvasRepresentable.swift in Sources */,
+				AA9222342D8E94831F1F0A02 /* InkCanvasView.swift in Sources */,
+				0CEFF43E9399D588CA07BFAF /* InkColor.swift in Sources */,
+				E13EA7255AA53E690AFA68E1 /* InkEngineBridge.mm in Sources */,
+				4327D25DAAD59AF6206400AF /* InkModels.swift in Sources */,
+				61EF5B7E38385F05EFA434A5 /* InkRenderer.swift in Sources */,
+				939F29E7BCE0F31421362518 /* LibraryView.swift in Sources */,
+				3951463FCD1C4382C367E189 /* MathNoteApp.swift in Sources */,
+				2FC26CEF0CBE57FC60508A2E /* NotebookController.swift in Sources */,
+				04DE99A5BB34133DF218BE87 /* NotebookStore.swift in Sources */,
+				62BF600A7F1B959E3D4FA34A /* PageBar.swift in Sources */,
+				EAB1B496BEEB8D9B22A9CD88 /* RootView.swift in Sources */,
+				EC05FDBBBDD2AE1D7017040D /* SharedComponents.swift in Sources */,
+				33A739A95118B942FA15A4DB /* Theme.swift in Sources */,
+				E24F85BE8108F99CAFCB2F6D /* ThumbnailView.swift in Sources */,
+				66C49F388E8EA4523F997E0C /* ToolPalette.swift in Sources */,
+				0961A1B1E8D40B91C42CD905 /* ToolSettings.swift in Sources */,
+				1FFD393227C318BC6B80AD1C /* ToolSettingsView.swift in Sources */,
+				55CC8285C58D9D7DD6A23A49 /* ink_core.cpp in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXSourcesBuildPhase section */
+
+/* Begin XCBuildConfiguration section */
+		2A100E059A092CC81C51AF21 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ALWAYS_SEARCH_USER_PATHS = NO;
+				CLANG_ANALYZER_NONNULL = YES;
+				CLANG_ANALYZER_NUMBER_OBJECT_CONVERSION = YES_AGGRESSIVE;
+				CLANG_CXX_LANGUAGE_STANDARD = "gnu++17";
+				CLANG_CXX_LIBRARY = "libc++";
+				CLANG_ENABLE_MODULES = YES;
+				CLANG_ENABLE_OBJC_ARC = YES;
+				CLANG_ENABLE_OBJC_WEAK = YES;
+				CLANG_WARN_BLOCK_CAPTURE_AUTORELEASING = YES;
+				CLANG_WARN_BOOL_CONVERSION = YES;
+				CLANG_WARN_COMMA = YES;
+				CLANG_WARN_CONSTANT_CONVERSION = YES;
+				CLANG_WARN_DEPRECATED_OBJC_IMPLEMENTATIONS = YES;
+				CLANG_WARN_DIRECT_OBJC_ISA_USAGE = YES_ERROR;
+				CLANG_WARN_DOCUMENTATION_COMMENTS = YES;
+				CLANG_WARN_EMPTY_BODY = YES;
+				CLANG_WARN_ENUM_CONVERSION = YES;
+				CLANG_WARN_INFINITE_RECURSION = YES;
+				CLANG_WARN_INT_CONVERSION = YES;
+				CLANG_WARN_NON_LITERAL_NULL_CONVERSION = YES;
+				CLANG_WARN_OBJC_IMPLICIT_RETAIN_SELF = YES;
+				CLANG_WARN_OBJC_LITERAL_CONVERSION = YES;
+				CLANG_WARN_OBJC_ROOT_CLASS = YES_ERROR;
+				CLANG_WARN_QUOTED_INCLUDE_IN_FRAMEWORK_HEADER = YES;
+				CLANG_WARN_RANGE_LOOP_ANALYSIS = YES;
+				CLANG_WARN_STRICT_PROTOTYPES = YES;
+				CLANG_WARN_SUSPICIOUS_MOVE = YES;
+				CLANG_WARN_UNGUARDED_AVAILABILITY = YES_AGGRESSIVE;
+				CLANG_WARN_UNREACHABLE_CODE = YES;
+				CLANG_WARN__DUPLICATE_METHOD_MATCH = YES;
+				COPY_PHASE_STRIP = NO;
+				DEBUG_INFORMATION_FORMAT = dwarf;
+				ENABLE_STRICT_OBJC_MSGSEND = YES;
+				ENABLE_TESTABILITY = YES;
+				ENABLE_USER_SCRIPT_SANDBOXING = YES;
+				GCC_C_LANGUAGE_STANDARD = gnu17;
+				GCC_DYNAMIC_NO_PIC = NO;
+				GCC_NO_COMMON_BLOCKS = YES;
+				GCC_OPTIMIZATION_LEVEL = 0;
+				GCC_PREPROCESSOR_DEFINITIONS = (
+					"$(inherited)",
+					"DEBUG=1",
+				);
+				GCC_WARN_64_TO_32_BIT_CONVERSION = YES;
+				GCC_WARN_ABOUT_RETURN_TYPE = YES_ERROR;
+				GCC_WARN_UNDECLARED_SELECTOR = YES;
+				GCC_WARN_UNINITIALIZED_AUTOS = YES_AGGRESSIVE;
+				GCC_WARN_UNUSED_FUNCTION = YES;
+				GCC_WARN_UNUSED_VARIABLE = YES;
+				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
+				MTL_ENABLE_DEBUG_INFO = INCLUDE_SOURCE;
+				MTL_FAST_MATH = YES;
+				ONLY_ACTIVE_ARCH = YES;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SDKROOT = iphoneos;
+				SWIFT_ACTIVE_COMPILATION_CONDITIONS = DEBUG;
+				SWIFT_OPTIMIZATION_LEVEL = "-Onone";
+				SWIFT_STRICT_CONCURRENCY = minimal;
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = "1,2";
+			};
+			name = Debug;
+		};
+		A8521C22770F4DC7FB690119 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = AccentColor;
+				CLANG_CXX_LANGUAGE_STANDARD = "gnu++17";
+				CLANG_CXX_LIBRARY = "libc++";
+				CODE_SIGN_IDENTITY = "iPhone Developer";
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 1;
+				ENABLE_PREVIEWS = YES;
+				GCC_C_LANGUAGE_STANDARD = gnu17;
+				GENERATE_INFOPLIST_FILE = YES;
+				HEADER_SEARCH_PATHS = (
+					"$(SRCROOT)/../android/core",
+				);
+				INFOPLIST_KEY_CFBundleDisplayName = MathNote;
+				INFOPLIST_KEY_CFBundleShortVersionString = 1.0;
+				INFOPLIST_KEY_UIApplicationSceneManifest_Generation = YES;
+				INFOPLIST_KEY_UIApplicationSupportsIndirectInputEvents = YES;
+				INFOPLIST_KEY_UILaunchScreen_Generation = YES;
+				INFOPLIST_KEY_UIRequiresFullScreen = NO;
+				INFOPLIST_KEY_UISupportedInterfaceOrientations_iPad = "UIInterfaceOrientationPortrait UIInterfaceOrientationPortraitUpsideDown UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight";
+				INFOPLIST_KEY_UISupportedInterfaceOrientations_iPhone = "UIInterfaceOrientationPortrait UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight";
+				LD_RUNPATH_SEARCH_PATHS = "$(inherited) @executable_path/Frameworks";
+				MARKETING_VERSION = 1.0;
+				PRODUCT_BUNDLE_IDENTIFIER = cn.mathnote.ios;
+				PRODUCT_NAME = MathNote;
+				SDKROOT = iphoneos;
+				SWIFT_EMIT_LOC_STRINGS = NO;
+				SWIFT_OBJC_BRIDGING_HEADER = "MathNote/Ink/MathNote-Bridging-Header.h";
+				TARGETED_DEVICE_FAMILY = "1,2";
+			};
+			name = Debug;
+		};
+		C5A635ED0B7DF6814BB8018D /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ALWAYS_SEARCH_USER_PATHS = NO;
+				CLANG_ANALYZER_NONNULL = YES;
+				CLANG_ANALYZER_NUMBER_OBJECT_CONVERSION = YES_AGGRESSIVE;
+				CLANG_CXX_LANGUAGE_STANDARD = "gnu++17";
+				CLANG_CXX_LIBRARY = "libc++";
+				CLANG_ENABLE_MODULES = YES;
+				CLANG_ENABLE_OBJC_ARC = YES;
+				CLANG_ENABLE_OBJC_WEAK = YES;
+				CLANG_WARN_BLOCK_CAPTURE_AUTORELEASING = YES;
+				CLANG_WARN_BOOL_CONVERSION = YES;
+				CLANG_WARN_COMMA = YES;
+				CLANG_WARN_CONSTANT_CONVERSION = YES;
+				CLANG_WARN_DEPRECATED_OBJC_IMPLEMENTATIONS = YES;
+				CLANG_WARN_DIRECT_OBJC_ISA_USAGE = YES_ERROR;
+				CLANG_WARN_DOCUMENTATION_COMMENTS = YES;
+				CLANG_WARN_EMPTY_BODY = YES;
+				CLANG_WARN_ENUM_CONVERSION = YES;
+				CLANG_WARN_INFINITE_RECURSION = YES;
+				CLANG_WARN_INT_CONVERSION = YES;
+				CLANG_WARN_NON_LITERAL_NULL_CONVERSION = YES;
+				CLANG_WARN_OBJC_IMPLICIT_RETAIN_SELF = YES;
+				CLANG_WARN_OBJC_LITERAL_CONVERSION = YES;
+				CLANG_WARN_OBJC_ROOT_CLASS = YES_ERROR;
+				CLANG_WARN_QUOTED_INCLUDE_IN_FRAMEWORK_HEADER = YES;
+				CLANG_WARN_RANGE_LOOP_ANALYSIS = YES;
+				CLANG_WARN_STRICT_PROTOTYPES = YES;
+				CLANG_WARN_SUSPICIOUS_MOVE = YES;
+				CLANG_WARN_UNGUARDED_AVAILABILITY = YES_AGGRESSIVE;
+				CLANG_WARN_UNREACHABLE_CODE = YES;
+				CLANG_WARN__DUPLICATE_METHOD_MATCH = YES;
+				COPY_PHASE_STRIP = NO;
+				DEBUG_INFORMATION_FORMAT = "dwarf-with-dsym";
+				ENABLE_NS_ASSERTIONS = NO;
+				ENABLE_STRICT_OBJC_MSGSEND = YES;
+				ENABLE_USER_SCRIPT_SANDBOXING = YES;
+				GCC_C_LANGUAGE_STANDARD = gnu17;
+				GCC_NO_COMMON_BLOCKS = YES;
+				GCC_WARN_64_TO_32_BIT_CONVERSION = YES;
+				GCC_WARN_ABOUT_RETURN_TYPE = YES_ERROR;
+				GCC_WARN_UNDECLARED_SELECTOR = YES;
+				GCC_WARN_UNINITIALIZED_AUTOS = YES_AGGRESSIVE;
+				GCC_WARN_UNUSED_FUNCTION = YES;
+				GCC_WARN_UNUSED_VARIABLE = YES;
+				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
+				MTL_ENABLE_DEBUG_INFO = NO;
+				MTL_FAST_MATH = YES;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SDKROOT = iphoneos;
+				SWIFT_COMPILATION_MODE = wholemodule;
+				SWIFT_OPTIMIZATION_LEVEL = "-O";
+				SWIFT_STRICT_CONCURRENCY = minimal;
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = "1,2";
+			};
+			name = Release;
+		};
+		DF2952FFA093D9D7C683ABCD /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = AccentColor;
+				CLANG_CXX_LANGUAGE_STANDARD = "gnu++17";
+				CLANG_CXX_LIBRARY = "libc++";
+				CODE_SIGN_IDENTITY = "iPhone Developer";
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 1;
+				ENABLE_PREVIEWS = YES;
+				GCC_C_LANGUAGE_STANDARD = gnu17;
+				GENERATE_INFOPLIST_FILE = YES;
+				HEADER_SEARCH_PATHS = (
+					"$(SRCROOT)/../android/core",
+				);
+				INFOPLIST_KEY_CFBundleDisplayName = MathNote;
+				INFOPLIST_KEY_CFBundleShortVersionString = 1.0;
+				INFOPLIST_KEY_UIApplicationSceneManifest_Generation = YES;
+				INFOPLIST_KEY_UIApplicationSupportsIndirectInputEvents = YES;
+				INFOPLIST_KEY_UILaunchScreen_Generation = YES;
+				INFOPLIST_KEY_UIRequiresFullScreen = NO;
+				INFOPLIST_KEY_UISupportedInterfaceOrientations_iPad = "UIInterfaceOrientationPortrait UIInterfaceOrientationPortraitUpsideDown UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight";
+				INFOPLIST_KEY_UISupportedInterfaceOrientations_iPhone = "UIInterfaceOrientationPortrait UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight";
+				LD_RUNPATH_SEARCH_PATHS = "$(inherited) @executable_path/Frameworks";
+				MARKETING_VERSION = 1.0;
+				PRODUCT_BUNDLE_IDENTIFIER = cn.mathnote.ios;
+				PRODUCT_NAME = MathNote;
+				SDKROOT = iphoneos;
+				SWIFT_EMIT_LOC_STRINGS = NO;
+				SWIFT_OBJC_BRIDGING_HEADER = "MathNote/Ink/MathNote-Bridging-Header.h";
+				TARGETED_DEVICE_FAMILY = "1,2";
+			};
+			name = Release;
+		};
+/* End XCBuildConfiguration section */
+
+/* Begin XCConfigurationList section */
+		5D37E4FD4A8CE39BFD816727 /* Build configuration list for PBXNativeTarget "MathNote" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				A8521C22770F4DC7FB690119 /* Debug */,
+				DF2952FFA093D9D7C683ABCD /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Debug;
+		};
+		85336B7B66D205258F9F63FF /* Build configuration list for PBXProject "MathNote" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				2A100E059A092CC81C51AF21 /* Debug */,
+				C5A635ED0B7DF6814BB8018D /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Debug;
+		};
+/* End XCConfigurationList section */
+	};
+	rootObject = B262032BF5C54B17599ADF71 /* Project object */;
+}

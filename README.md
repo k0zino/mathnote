@@ -2,9 +2,20 @@
 
 手写数学笔记 + 圈选即问 AI。
 
-**当前状态：可用原型。** 手写、PDF 作业批注、圈选/框选发图、流式 AI 对话、文档保存都已打通。
+**当前状态：桌面端可用原型。** 手写、PDF 作业批注、圈选/框选发图、流式 AI 对话、文档保存都已打通。Android / iOS / iPadOS / HarmonyOS 原生客户端已接入同一份 C++ 笔迹内核（移动端当前专注手写与本地笔记，暂未接入 PDF 与 AI）。
 
 详细设计与技术决策见 [PLAN.md](./PLAN.md)。
+
+## 平台支持
+
+| 平台 | 目录 | 状态 | 说明 |
+|---|---|---|---|
+| macOS / Linux / Windows（Electron） | 根目录、`src/`、`electron/` | 可用 | 手写、PDF、圈选 AI、Codex 订阅登录、数位板压感 / 橡皮端 / 仅数位笔模式 |
+| Android | [`android/`](./android/README.md) | 可用（APK 已构建并在模拟器验证） | Kotlin + Jetpack Compose Material 3；压感、历史采样点、掌拒、笔杆侧键 / 橡皮端临时橡皮、局部橡皮拆分、撤销重做、自动保存 |
+| iOS / iPadOS | [`ios/`](./ios/README.md) | 工程可编译（模拟器 + 真机目标），尚未在模拟器 / 真机运行 | SwiftUI + UIKit 画布；Apple Pencil 压感、coalesced touches、掌拒、笔记库、自动保存 |
+| HarmonyOS NEXT | [`harmony/`](./harmony/README.md) | HAP 已构建（未签名），尚未上真机 | ArkTS + ArkUI + NAPI；手写笔压力与历史点 `force`、仅手写笔、笔记库、自动保存 |
+
+Android / iOS / HarmonyOS 都直接编译并调用 `android/core/ink_core.cpp` 里的共享笔迹几何内核，没有复制或分别维护多份算法。移动端构建工具链与模拟器镜像可以装在仓库外（本机放在 `/Volumes/data/toolchains`），产物不进入 git。
 
 ## 功能
 
@@ -145,7 +156,9 @@ sudo pacman -U packaging/mathnote-0.1.0-1-x86_64.pkg.tar.zst
 ## 目录
 
 ```
-android/         原生 Android：Material 3、MotionEvent 压感、C++ 共享笔迹内核
+android/         原生 Android：Material 3、MotionEvent 压感、C++ 共享笔迹内核（android/core）
+ios/             原生 iOS / iPadOS：SwiftUI + UIKit 画布、Apple Pencil、复用 android/core
+harmony/         原生 HarmonyOS NEXT：ArkTS + ArkUI + NAPI、复用 android/core
 electron/        主进程：窗口、文件、设置、AI 流式请求、Codex 登录（codex-auth.cjs）
 packaging/       PKGBUILD、桌面入口、图标、pacman 打包
 scripts/         dev 启动器、AI 协议测试、pacman 打包脚本
