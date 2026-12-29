@@ -1,3 +1,4 @@
+import { BrandMark } from './BrandMark'
 import {
   Bug,
   FilePlus,
@@ -6,7 +7,6 @@ import {
   House,
   LoaderCircle,
   MessageSquare,
-  NotebookPen,
   Palette,
   PanelLeft,
   Save,
@@ -56,7 +56,7 @@ export function TitleBar(props: TitleBarProps) {
           )}
 
           <div className="brand">
-            <NotebookPen size={16} />
+            <BrandMark />
             <span>MathNote</span>
           </div>
 

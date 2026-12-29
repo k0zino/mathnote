@@ -672,16 +672,19 @@ export class InkEngine {
     this.clearOverlay()
     if (!rect || rect.w < 4 || rect.h < 4) return
 
+    const right = rect.x + rect.w
+    const bottom = rect.y + rect.h
+    // 页面边缘处分别裁剪左右/上下，避免只裁掉左边距却把右边距加宽导致选区整体偏移
     const x = this.infinite ? rect.x - SELECT_PADDING : Math.max(0, rect.x - SELECT_PADDING)
     const y = this.infinite ? rect.y - SELECT_PADDING : Math.max(0, rect.y - SELECT_PADDING)
-    const w = this.infinite
-      ? rect.w + SELECT_PADDING * 2
-      : Math.min(this.baseWidth - x, rect.w + SELECT_PADDING * 2)
-    const h = this.infinite
-      ? rect.h + SELECT_PADDING * 2
-      : Math.min(this.baseHeight - y, rect.h + SELECT_PADDING * 2)
+    const x2 = this.infinite
+      ? right + SELECT_PADDING
+      : Math.min(this.baseWidth, right + SELECT_PADDING)
+    const y2 = this.infinite
+      ? bottom + SELECT_PADDING
+      : Math.min(this.baseHeight, bottom + SELECT_PADDING)
 
-    this.onSelection?.({ rect: { x, y, w, h }, polygon })
+    this.onSelection?.({ rect: { x, y, w: x2 - x, h: y2 - y }, polygon })
   }
 
   // ----------------------------------------------------------------- eraser
