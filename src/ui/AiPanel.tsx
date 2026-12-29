@@ -3,7 +3,11 @@ import {
   CircleStop,
   Copy,
   Maximize2,
-  MessageSquare,
+  Lasso,
+  Lightbulb,
+  ListChecks,
+  Sigma,
+  CircleHelp,
   Minimize2,
   Send,
   Settings2,
@@ -30,10 +34,10 @@ interface ChatMessage {
 }
 
 const PRESETS = [
-  '检查我的推导，指出第一处错误',
-  '只给提示，不要直接给答案',
-  '把这段手写转成 LaTeX',
-  '这一步为什么成立？',
+  { icon: ListChecks, text: '检查我的推导，指出第一处错误' },
+  { icon: Lightbulb, text: '只给提示，不要直接给答案' },
+  { icon: Sigma, text: '把这段手写转成 LaTeX' },
+  { icon: CircleHelp, text: '这一步为什么成立？' },
 ]
 
 interface AiPanelProps {
@@ -201,22 +205,22 @@ export function AiPanel(props: AiPanelProps) {
         {messages.length === 0 ? (
           <div className="ai-empty">
             <div className="ai-empty-icon">
-              <MessageSquare size={22} />
+              <Lasso size={22} />
             </div>
-            <h3>圈出笔记，直接问</h3>
+            <h3>圈出题目，问问 AI</h3>
             <p>
-              用工具栏的「框选」或「圈选」圈出题目或推导，选区会按高清分辨率重绘后自动附加到下方输入框。
+              用框选或套索选中笔记，选区会自动附在问题里。
             </p>
             <div className="presets">
-              {PRESETS.map((preset) => (
+              {PRESETS.map(({ icon: Icon, text }) => (
                 <button
-                  key={preset}
+                  key={text}
                   onClick={() => {
-                    setInput(preset)
+                    setInput(text)
                     inputRef.current?.focus()
                   }}
                 >
-                  {preset}
+                  <Icon size={17} />{text}
                 </button>
               ))}
             </div>

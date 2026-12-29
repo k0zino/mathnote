@@ -1,4 +1,3 @@
-import { BrandMark } from './BrandMark'
 import {
   Bug,
   FilePlus,
@@ -6,6 +5,8 @@ import {
   FolderOpen,
   House,
   LoaderCircle,
+  Maximize,
+  Minimize,
   MessageSquare,
   Palette,
   PanelLeft,
@@ -19,6 +20,7 @@ interface TitleBarProps {
   dirty: boolean
   importing: boolean
   sidebarOpen: boolean
+  infinite: boolean
   onToggleSidebar: () => void
   onGoHome: () => void
   onNewDocument: () => void
@@ -27,6 +29,7 @@ interface TitleBarProps {
   onOpenPdf: () => void
   aiOpen: boolean
   onToggleAi: () => void
+  onToggleFocus: () => void
   onOpenSettings: () => void
   onOpenAppearance: () => void
   debug: boolean
@@ -35,9 +38,10 @@ interface TitleBarProps {
 
 export function TitleBar(props: TitleBarProps) {
   const editor = props.mode === 'editor'
+  const focused = !props.sidebarOpen && !props.aiOpen
 
   return (
-    <header className="titlebar">
+    <header className={`titlebar ${editor ? '' : 'library-bar'}`}>
       <div className="titlebar-inner">
         <div className="titlebar-left">
           {editor && (
@@ -45,22 +49,22 @@ export function TitleBar(props: TitleBarProps) {
               <button className="tb-icon" onClick={props.onGoHome} title="返回笔记库">
                 <House size={16} />
               </button>
-              <button
+              {!props.infinite && <button
                 className={`tb-icon ${props.sidebarOpen ? 'on' : ''}`}
                 onClick={props.onToggleSidebar}
                 title="页面侧栏"
               >
                 <PanelLeft size={16} />
-              </button>
+              </button>}
             </>
           )}
 
           <div className="brand">
-            <BrandMark />
+            <img className="brand-logo" alt="" src="./favicon.svg" />
             <span>MathNote</span>
           </div>
 
-          {editor ? (
+          {editor && (
             <>
               <button
                 className="tb-icon"
@@ -100,8 +104,6 @@ export function TitleBar(props: TitleBarProps) {
                 {props.dirty && <i className="dirty-dot" title="有未保存的修改" />}
               </span>
             </>
-          ) : (
-            <span className="home-label">笔记库</span>
           )}
         </div>
 
@@ -114,6 +116,14 @@ export function TitleBar(props: TitleBarProps) {
                 title="调试信息（帧率 / 输入延迟 / 压感）"
               >
                 <Bug size={16} />
+              </button>
+              <button
+                className={`tb-icon ${focused ? 'on' : ''}`}
+                onClick={props.onToggleFocus}
+                title={focused ? '恢复侧栏' : '专注书写 · 收起侧栏'}
+                aria-pressed={focused}
+              >
+                {focused ? <Minimize size={16} /> : <Maximize size={16} />}
               </button>
               <button
                 className={`tb-icon ${props.aiOpen ? 'on' : ''}`}

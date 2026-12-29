@@ -84,6 +84,18 @@ export default function App() {
 
   const [sidebarOpen, setSidebarOpen] = useState(true)
   const [aiOpen, setAiOpen] = useState(true)
+  const previousPanels = useRef({ sidebar: true, ai: true })
+
+  function toggleFocus() {
+    if (sidebarOpen || aiOpen) {
+      previousPanels.current = { sidebar: sidebarOpen, ai: aiOpen }
+      setSidebarOpen(false)
+      setAiOpen(false)
+    } else {
+      setSidebarOpen(previousPanels.current.sidebar)
+      setAiOpen(previousPanels.current.ai)
+    }
+  }
   const [settingsOpen, setSettingsOpen] = useState(false)
   const [debug, setDebug] = useState(false)
   const [maximized, setMaximized] = useState(false)
@@ -962,7 +974,8 @@ export default function App() {
         docName={docName}
         dirty={dirty}
         importing={importing}
-        sidebarOpen={sidebarOpen}
+        infinite={!!currentPage.infinite}
+        sidebarOpen={sidebarOpen && !currentPage.infinite}
         onToggleSidebar={() => setSidebarOpen((v) => !v)}
         onGoHome={goHome}
         onNewDocument={() => void newDocument()}
@@ -971,6 +984,7 @@ export default function App() {
         onOpenPdf={() => void openPdf()}
         aiOpen={aiOpen}
         onToggleAi={() => setAiOpen((v) => !v)}
+        onToggleFocus={currentPage.infinite ? () => setAiOpen(v => !v) : toggleFocus}
         onOpenSettings={() => setSettingsOpen(true)}
         onOpenAppearance={() => setThemeOpen(true)}
         debug={debug}
@@ -1174,8 +1188,7 @@ export default function App() {
           }
           onOpenFile={() => void openDocument()}
           onImportPdf={() => void openPdf()}
-          onOpenTheme={() => setThemeOpen(true)}
-          onOpenSettings={() => setSettingsOpen(true)}
+          importing={importing}
         />
       )}
 
