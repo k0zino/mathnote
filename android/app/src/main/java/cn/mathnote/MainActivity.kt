@@ -1,6 +1,9 @@
 package cn.mathnote
 
 import android.content.Context
+import android.app.Application
+import androidx.activity.viewModels
+import androidx.lifecycle.AndroidViewModel
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
@@ -61,13 +64,19 @@ import cn.mathnote.ink.InkSurfaceView
 import cn.mathnote.ui.MathNoteTheme
 import kotlin.math.roundToInt
 
+class NotebookSession(application: Application) : AndroidViewModel(application) {
+    val controller = NotebookController(application)
+}
+
 class MainActivity : ComponentActivity() {
+    private val session: NotebookSession by viewModels()
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
         setContent {
             MathNoteTheme {
-                MathNoteApp()
+                MathNoteApp(session.controller)
             }
         }
     }
@@ -80,9 +89,8 @@ private val inkColors = listOf(
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun MathNoteApp() {
+fun MathNoteApp(controller: NotebookController) {
     val context = LocalContext.current
-    val controller = remember { NotebookController(context) }
     val preferences = remember {
         context.applicationContext.getSharedPreferences("mathnote_settings", Context.MODE_PRIVATE)
     }
@@ -235,7 +243,7 @@ fun MathNoteApp() {
                     Row(
                         Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 12.dp, vertical = 4.dp),
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(5.dp),
+                        horizontalArrangement = Arrangement.spacedBy(if (window.screenWidthDp < 810) 1.dp else 5.dp),
                     ) {
                         InkBrush.entries.forEach { item ->
                             InkTool(item, !eraserSelected && brush == item) {
