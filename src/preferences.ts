@@ -8,6 +8,7 @@ export interface RecentDocument {
   pageCount: number
   orientation: PaperMode
   updatedAt: number
+  starred?: boolean
 }
 
 export interface AppPreferences {
@@ -76,7 +77,7 @@ export function loadPreferences(): AppPreferences {
         typeof parsed.animations === 'boolean' ? parsed.animations : defaults.animations,
       penOnly: typeof parsed.penOnly === 'boolean' ? parsed.penOnly : defaults.penOnly,
       brushes,
-      recents: recents.slice(0, MAX_RECENTS),
+      recents: trimRecents(recents),
     }
   } catch {
     return defaults
@@ -95,12 +96,16 @@ export function addRecent(
   recents: RecentDocument[],
   entry: RecentDocument,
 ): RecentDocument[] {
-  return [entry, ...recents.filter((item) => item.path !== entry.path)].slice(
-    0,
-    MAX_RECENTS,
-  )
+  const previous = recents.find(item => item.path === entry.path)
+  return trimRecents([
+    {...entry, starred: previous?.starred === true},
+    ...recents.filter(item => item.path !== entry.path),
+  ])
 }
 
+function trimRecents(recents: RecentDocument[]): RecentDocument[] {
+  return recents.filter((doc, index) => index < MAX_RECENTS || doc.starred === true)
+}
 export function removeRecent(recents: RecentDocument[], path: string): RecentDocument[] {
   return recents.filter((item) => item.path !== path)
 }

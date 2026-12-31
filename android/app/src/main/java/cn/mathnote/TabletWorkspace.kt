@@ -16,79 +16,11 @@ import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.Path
-import androidx.compose.ui.graphics.StrokeCap
-import androidx.compose.ui.graphics.drawscope.Stroke
-import androidx.compose.ui.graphics.drawscope.scale
 import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.semantics.*
 import androidx.compose.ui.unit.dp
 import cn.mathnote.ink.StrokeRenderer
-import cn.mathnote.ink.InkBrush
-
-@Composable
-internal fun InkTool(brush: InkBrush?, active: Boolean, onSelect: () -> Unit) {
-    val colors = MaterialTheme.colorScheme
-    val tint = if (active) colors.primary else colors.onSurfaceVariant
-    Column(
-        Modifier.width(58.dp).background(if (active) colors.secondaryContainer else Color.Transparent,
-            RoundedCornerShape(12.dp)).clickable(onClick = onSelect)
-            .semantics { selected = active }.padding(vertical = 4.dp),
-        horizontalAlignment = Alignment.CenterHorizontally,
-    ) {
-        Canvas(Modifier.size(24.dp)) {
-            scale(size.width / 24f, pivot = Offset.Zero) {
-                val outline = Stroke(width = 1.7f, cap = StrokeCap.Round)
-                val path = Path()
-                when (brush) {
-                    InkBrush.Pen, InkBrush.Ballpoint -> {
-                        path.moveTo(4f, 20f); path.lineTo(5f, 15f); path.lineTo(17f, 3f)
-                        path.lineTo(21f, 7f); path.lineTo(9f, 19f); path.close()
-                        path.moveTo(14f, 6f); path.lineTo(18f, 10f)
-                        if (brush == InkBrush.Ballpoint) {
-                            path.moveTo(12f, 20f); path.lineTo(21f, 20f)
-                            path.moveTo(5f, 15f); path.lineTo(9f, 19f)
-                        }
-                    }
-                    InkBrush.Fountain -> {
-                        path.moveTo(3f, 21f); path.lineTo(6f, 8f); path.lineTo(15f, 5f)
-                        path.lineTo(19f, 9f); path.lineTo(16f, 18f); path.close()
-                        path.moveTo(3f, 21f); path.lineTo(10f, 14f)
-                        path.moveTo(17f, 2f); path.lineTo(22f, 7f)
-                        drawCircle(tint, 2f, Offset(11f, 13f))
-                    }
-                    InkBrush.Highlighter -> {
-                        path.moveTo(14f, 3f); path.lineTo(5f, 12f); path.lineTo(12f, 19f)
-                        path.lineTo(21f, 10f); path.close()
-                        path.moveTo(6f, 14f); path.lineTo(3f, 17f); path.lineTo(7f, 21f); path.lineTo(10f, 18f)
-                        drawLine(Color(0xFFF4B643), Offset(2f, 22f), Offset(14f, 22f), 2f)
-                    }
-                    null -> {
-                        path.moveTo(8f, 20f); path.lineTo(3f, 15f); path.lineTo(14f, 4f)
-                        path.lineTo(21f, 11f); path.lineTo(12f, 20f); path.close()
-                        path.moveTo(8f, 10f); path.lineTo(15f, 17f)
-                        path.moveTo(12f, 20f); path.lineTo(21f, 20f)
-                    }
-                }
-                drawPath(path, tint, style = outline)
-            }
-        }
-        Text(brush?.label ?: "橡皮", color = tint, style = MaterialTheme.typography.labelSmall)
-    }
-}
-
-@Composable
-internal fun StrokeWidth(label: String, size: Float, active: Boolean, onSelect: () -> Unit) {
-    val colors = MaterialTheme.colorScheme
-    Box(Modifier.size(40.dp)
-        .background(if (active) colors.secondaryContainer else Color.Transparent, RoundedCornerShape(10.dp))
-        .clickable(onClick = onSelect).semantics { contentDescription = "笔画$label"; selected = active },
-        contentAlignment = Alignment.Center) {
-        Box(Modifier.size(24.dp, (size * 3f).dp).background(
-            if (active) colors.primary else colors.onSurfaceVariant, RoundedCornerShape(4.dp)))
-    }
-}
 
 @Composable
 internal fun PagePreview(page: NotePage, modifier: Modifier) {
@@ -153,7 +85,8 @@ internal fun TabletPages(
 internal fun PaperScrollBar(position: Float, onMove: (Float) -> Unit) {
     val move by rememberUpdatedState(onMove)
     val current by rememberUpdatedState(position)
-    Canvas(Modifier.fillMaxHeight().width(44.dp).background(Color(0xFFE8EDF6))
+    val thumb = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = .36f)
+    Canvas(Modifier.fillMaxHeight().width(44.dp)
         .padding(vertical = 14.dp)
         .semantics {
             contentDescription = "上下滚动纸张"
@@ -169,9 +102,7 @@ internal fun PaperScrollBar(position: Float, onMove: (Float) -> Unit) {
             }
         }) {
         val x = size.width / 2
-        drawRoundRect(Color(0xFFCFD9EA), Offset(x - 3.dp.toPx(), 0f),
-            Size(6.dp.toPx(), size.height), CornerRadius(4.dp.toPx()))
-        drawRoundRect(Color(0xFF6485D7), Offset(x - 6.dp.toPx(), size.height * .78f * position),
-            Size(12.dp.toPx(), size.height * .22f), CornerRadius(8.dp.toPx()))
+        drawRoundRect(thumb, Offset(x - 2.dp.toPx(), size.height * .78f * position),
+            Size(4.dp.toPx(), size.height * .22f), CornerRadius(8.dp.toPx()))
     }
 }

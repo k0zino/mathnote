@@ -1,31 +1,31 @@
 import SwiftUI
 import UIKit
 
-/// MathNote paper-like light theme, aligned with the desktop stylesheet (`src/styles.css`).
+/// System colors follow the window's appearance; ink and paper stay color-accurate.
 enum Theme {
     static let accentHex = "#3b64dc"
-    static let accent = Color(hex: "#3b64dc")
-    static let accentSoft = Color(hex: "#3b64dc").opacity(0.11)
-    static let surface = Color(hex: "#ffffff")
-    static let surface2 = Color(hex: "#f7f9fd")
-    static let surface3 = Color(hex: "#edf1f8")
-    static let desk = Color(hex: "#e8edf6")
-    static let border = Color(hex: "#e2e7f0")
-    static let borderStrong = Color(hex: "#d4dbe7")
-    static let text = Color(hex: "#18243c")
-    static let text2 = Color(hex: "#52617a")
-    static let text3 = Color(hex: "#687790")
-    static let danger = Color(hex: "#d1483b")
-    static let dangerSoft = Color(hex: "#fdeceb")
+    static let accent = Color(uiColor: .systemBlue)
+    static let accentSoft = accent.opacity(0.13)
+    static let surface = Color(uiColor: .secondarySystemGroupedBackground)
+    static let surface2 = Color(uiColor: .systemGroupedBackground)
+    static let surface3 = Color(uiColor: .tertiarySystemGroupedBackground)
+    static let desk = Color(uiColor: .systemGray6)
+    static let border = Color(uiColor: .separator)
+    static let borderStrong = Color(uiColor: .opaqueSeparator)
+    static let text = Color.primary
+    static let text2 = Color.secondary
+    static let text3 = Color(uiColor: .secondaryLabel)
+    static let danger = Color.red
+    static let dangerSoft = Color.red.opacity(0.12)
 
     /// Highlighter ink is drawn as one translucent fill (desktop: 0.35, iOS: 0.45 per product spec).
     static let highlighterAlpha: CGFloat = 0.45
 
-    static let uiAccent = UIColor(hex: "#3b64dc") ?? .systemBlue
-    static let uiText = UIColor(hex: "#18243c") ?? .label
-    static let uiText2 = UIColor(hex: "#52617a") ?? .secondaryLabel
-    static let uiBorder = UIColor(hex: "#e2e7f0") ?? .separator
-    static let uiDesk = UIColor(hex: "#e8edf6") ?? .systemGray6
+    static let uiAccent = UIColor.systemBlue
+    static let uiText = UIColor.label
+    static let uiText2 = UIColor.secondaryLabel
+    static let uiBorder = UIColor.separator
+    static let uiDesk = UIColor.systemGray6
 }
 
 /// Subtle press feedback for custom buttons.

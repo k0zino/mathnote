@@ -3,7 +3,6 @@ import {
   CircleStop,
   Copy,
   Maximize2,
-  Lasso,
   Lightbulb,
   ListChecks,
   Sigma,
@@ -204,13 +203,8 @@ export function AiPanel(props: AiPanelProps) {
       <div className="ai-messages" ref={scrollRef}>
         {messages.length === 0 ? (
           <div className="ai-empty">
-            <div className="ai-empty-icon">
-              <Lasso size={22} />
-            </div>
-            <h3>圈出题目，问问 AI</h3>
-            <p>
-              用框选或套索选中笔记，选区会自动附在问题里。
-            </p>
+            <h3>{props.attachments.length ? '选区已添加' : '询问笔记内容'}</h3>
+            <p>{props.attachments.length ? '输入问题，或选择下面的提问方式。' : '用顶部的框选或套索圈出题目，选区会自动添加到对话。'}</p>
             <div className="presets">
               {PRESETS.map(({ icon: Icon, text }) => (
                 <button

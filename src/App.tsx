@@ -35,7 +35,7 @@ import { Presence } from './ui/Presence'
 
 const PAGE_GAP = 26
 const PAGE_PAD_X = 44
-const PAGE_PAD_Y = 84
+const PAGE_PAD_Y = 24
 
 interface PageLayoutItem {
   top: number
@@ -82,8 +82,9 @@ export default function App() {
   const [themeOpen, setThemeOpen] = useState(false)
   const [leaveOpen, setLeaveOpen] = useState(false)
 
-  const [sidebarOpen, setSidebarOpen] = useState(true)
-  const [aiOpen, setAiOpen] = useState(true)
+  const [sidebarOpen, setSidebarOpen] = useState(false)
+  const [aiOpen, setAiOpen] = useState(false)
+  const [grid, setGrid] = useState(false)
   const previousPanels = useRef({ sidebar: true, ai: true })
 
   function toggleFocus() {
@@ -245,7 +246,7 @@ export default function App() {
     const workspace = workspaceRef.current
     if (!workspace) return
     const available = Math.max(120, workspace.clientWidth - PAGE_PAD_X * 2)
-    const next = Math.min(1, Math.max(0.2, available / page.width))
+    const next = Math.min(1.35, Math.max(0.2, available / page.width))
     setZoom(Math.round(next * 100) / 100)
   }
 
@@ -775,7 +776,6 @@ export default function App() {
     markSaved()
     setPageVersion((v) => v + 1)
     refitSoon()
-    showNotice('已新建空白笔记')
   }
 
   // --------------------------------------------------------------- PDF 导入
@@ -935,9 +935,10 @@ export default function App() {
           void newDocument()
           return
         }
-        if (key === 'z') {
+        if (key === 'z' || key === 'y') {
           event.preventDefault()
-          engineRef.current?.undo()
+          if (key === 'y' || event.shiftKey) engineRef.current?.redo()
+          else engineRef.current?.undo()
           return
         }
         return
@@ -985,6 +986,11 @@ export default function App() {
         aiOpen={aiOpen}
         onToggleAi={() => setAiOpen((v) => !v)}
         onToggleFocus={currentPage.infinite ? () => setAiOpen(v => !v) : toggleFocus}
+        grid={grid}
+        onToggleGrid={() => setGrid(v => !v)}
+        onClear={() => {
+          if (window.confirm('清空本页的全部笔迹？可用撤销恢复。')) engineRef.current?.clear()
+        }}
         onOpenSettings={() => setSettingsOpen(true)}
         onOpenAppearance={() => setThemeOpen(true)}
         debug={debug}
@@ -1005,7 +1011,7 @@ export default function App() {
           />
         )}
 
-        <main className="workspace" ref={workspaceRef}>
+        <main className={`workspace ${grid ? 'with-grid' : ''}`} ref={workspaceRef}>
           <Toolbar
             tool={tool}
             onToolChange={setTool}
@@ -1028,7 +1034,7 @@ export default function App() {
               setPrefs((prev) => (prev.penOnly === enabled ? prev : { ...prev, penOnly: enabled }))
             }
             onUndo={() => engineRef.current?.undo()}
-            onClear={() => engineRef.current?.clear()}
+            onRedo={() => engineRef.current?.redo()}
           />
 
           {currentPage.infinite ? (
@@ -1053,12 +1059,13 @@ export default function App() {
                   return (
                     <div
                       key={page.id}
-                      className={`page-sheet ${page.infinite ? 'infinite' : ''}`}
+                      className={`page-sheet ${page.infinite ? 'infinite' : ''} ${page.background ? '' : 'blank'}`}
                       style={{
                         top: item.top,
                         left: item.left,
                         width: item.width,
                         height: item.height,
+                        backgroundSize: `${20 * zoom}px ${20 * zoom}px`,
                       }}
                     >
                       {index !== pageIndex && (
@@ -1077,7 +1084,9 @@ export default function App() {
                 <div
                   id="page"
                   ref={pageRef}
+                  className={currentPage.background ? '' : 'blank'}
                   style={{
+                    backgroundSize: `${20 * zoom}px ${20 * zoom}px`,
                     top: activeLayout.top,
                     left: activeLayout.left,
                     width: activeLayout.width,
@@ -1181,6 +1190,10 @@ export default function App() {
       {view === 'home' && (
         <HomeScreen
           recents={prefs.recents}
+          onStar={path => setPrefs(prev => ({
+            ...prev,
+            recents: prev.recents.map(doc => doc.path === path ? {...doc, starred: !doc.starred} : doc),
+          }))}
           onCreate={(mode) => void newDocument(mode)}
           onOpenRecent={(path) => void openRecent(path)}
           onRemoveRecent={(path) =>

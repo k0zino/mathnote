@@ -50,6 +50,19 @@ class InkSurfaceView @JvmOverloads constructor(
     var brush = InkBrush.Pen
     var inkColor = Color.rgb(35, 38, 43)
     var strokeSize = 1f
+    var eraserRadius = InkEraser.DEFAULT_RADIUS
+    var deskColor = Color.rgb(241, 243, 247)
+        set(value) {
+            if (field != value) { field = value; invalidate() }
+        }
+    var paperGrid = false
+        set(value) {
+            if (field != value) { field = value; invalidate() }
+        }
+    private val gridPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = Color.rgb(226, 232, 243)
+        strokeWidth = .55f
+    }
 
     /** When true every pointer erases without changing the selected brush. */
     var isEraserTool = false
@@ -146,17 +159,23 @@ class InkSurfaceView @JvmOverloads constructor(
         super.onDraw(canvas)
         canvas.save()
         canvas.clipRect(0, 0, width, height)
-        canvas.drawColor(Color.rgb(232, 237, 246))
+        canvas.drawColor(deskColor)
         canvas.save()
         canvas.translate(pageLeft, pageTop)
         canvas.scale(pageScale, pageScale)
         canvas.drawRect(0f, 0f, PAGE_WIDTH, PAGE_HEIGHT, pagePaint)
         canvas.clipRect(0f, 0f, PAGE_WIDTH, PAGE_HEIGHT)
+        if (paperGrid) {
+            for (x in 20 until PAGE_WIDTH.toInt() step 20)
+                canvas.drawLine(x.toFloat(), 0f, x.toFloat(), PAGE_HEIGHT, gridPaint)
+            for (y in 20 until PAGE_HEIGHT.toInt() step 20)
+                canvas.drawLine(0f, y.toFloat(), PAGE_WIDTH, y.toFloat(), gridPaint)
+        }
         for (stroke in strokes) renderer.drawStroke(canvas, stroke)
         current?.let { renderer.drawStroke(canvas, it) }
         if (activeErase && hasEraseCursor) {
-            canvas.drawCircle(eraseX, eraseY, InkEraser.DEFAULT_RADIUS, eraserFillPaint)
-            canvas.drawCircle(eraseX, eraseY, InkEraser.DEFAULT_RADIUS, eraserRingPaint)
+            canvas.drawCircle(eraseX, eraseY, eraserRadius, eraserFillPaint)
+            canvas.drawCircle(eraseX, eraseY, eraserRadius, eraserRingPaint)
         }
         canvas.restore()
         canvas.drawRect(pageLeft, pageTop, pageLeft + PAGE_WIDTH * pageScale,
@@ -359,7 +378,7 @@ class InkSurfaceView @JvmOverloads constructor(
         eraseX = x
         eraseY = y
         hasEraseCursor = true
-        val updated = InkEraser.erase(strokes, x, y)
+        val updated = InkEraser.erase(strokes, x, y, eraserRadius)
         if (updated === strokes) return false
         strokes.clear()
         strokes += updated

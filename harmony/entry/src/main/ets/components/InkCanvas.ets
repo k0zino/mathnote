@@ -37,6 +37,7 @@ export struct InkCanvas {
   @Prop color: string = '#1f2328';
   @Prop strokeSize: number = 1;
   @Prop stylusOnly: boolean = false;
+  @Prop @Watch('onViewportChanged') paperGrid: boolean = false;
   @Prop @Watch('onViewportChanged') fitWidth: boolean = false;
   @Prop @Watch('onViewportChanged') scrollFraction: number = 0;
 
@@ -154,6 +155,21 @@ export struct InkCanvas {
     ctx.beginPath();
     ctx.rect(transform.offsetX, transform.offsetY, transform.pageW, transform.pageH);
     ctx.clip();
+    if (this.paperGrid) {
+      const step = 20 * transform.scale;
+      ctx.beginPath();
+      ctx.strokeStyle = '#e2e8f3';
+      ctx.lineWidth = 0.55 * transform.scale;
+      for (let dx = step; dx < transform.pageW; dx += step) {
+        ctx.moveTo(transform.offsetX + dx, 0);
+        ctx.lineTo(transform.offsetX + dx, height);
+      }
+      for (let dy = step; dy < transform.pageH; dy += step) {
+        ctx.moveTo(0, transform.offsetY + dy);
+        ctx.lineTo(width, transform.offsetY + dy);
+      }
+      ctx.stroke();
+    }
     for (let i = 0; i < this.strokes.length; i++) {
       const stroke = this.strokes[i];
       if (this.erasedIds.indexOf(stroke.id) >= 0) {
@@ -537,7 +553,7 @@ export struct InkCanvas {
     }
     .width('100%')
     .height('100%')
-    .backgroundColor('#e8edf6')
+    .backgroundColor($r('sys.color.background_primary'))
     .onAreaChange(() => {
       this.scheduleRedraw();
     })

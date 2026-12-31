@@ -6,7 +6,7 @@ import {
   PenLine,
   PenTool,
   SquareDashed,
-  Trash,
+  Redo2,
   Undo2,
 } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
@@ -45,7 +45,7 @@ interface ToolbarProps {
   penOnly: boolean
   onPenOnlyChange: (enabled: boolean) => void
   onUndo: () => void
-  onClear: () => void
+  onRedo: () => void
 }
 
 interface StylePopoverProps {
@@ -356,24 +356,26 @@ export function Toolbar(props: ToolbarProps) {
       setOpen(hasPopover(id) && open !== id ? id : null)
     } else {
       props.onToolChange(id)
-      setOpen(hasPopover(id) ? id : null)
+      setOpen(null)
     }
   }
 
+  const brush = isWritingTool(props.tool) ? props.tool : null
   return (
-    <div className="ink-toolbar" ref={rootRef}>
+    <div className="ink-toolbar" ref={rootRef} role="toolbar" aria-label="书写">
       {TOOLS.map(({ id, title, icon: Icon }, index) => {
         const align = index < 3 ? 'left' : 'right'
         return (
           <div className="tool-slot" key={id}>
             <button
-              className={`tool-btn ${props.tool === id ? 'active' : ''}`}
-              title={title}
+              className={`tool-btn ${hasPopover(id) ? 'nib' : ''} ${props.tool === id ? 'active' : ''}`}
+              title={hasPopover(id) ? `${title} · 再次点击调整` : title}
+              aria-pressed={props.tool === id}
               aria-haspopup={hasPopover(id) ? 'dialog' : undefined}
               aria-expanded={open === id}
               onClick={() => handleToolClick(id)}
             >
-              <Icon size={17} />
+              {hasPopover(id) ? <img draggable={false} src={`./nib_${id}.png`} alt="" /> : <Icon size={19} />}
             </button>
 
             {open === id && isWritingTool(id) && (
@@ -400,13 +402,29 @@ export function Toolbar(props: ToolbarProps) {
         )
       })}
 
+      {brush && <div className="ink-shortcuts">
+        <span className="tb-divider" />
+        {[0.6, 1, 1.8].map((value, i) => (
+          <button key={value} className="quick-width" title={['细笔', '中笔', '粗笔'][i]}
+            aria-pressed={props.styles[brush].size === value}
+            onClick={() => { props.onStyleChange(brush, {size: value}); setOpen(null) }}>
+            <i style={{width: 5 + i * 4}} />
+          </button>
+        ))}
+        <span className="tb-divider" />
+        {(brush === 'highlighter' ? HIGHLIGHTER_COLORS : PEN_COLORS).map(color => (
+          <button key={color} className="quick-color" title={`笔色 ${color}`}
+            style={{color}} aria-pressed={props.styles[brush].color === color}
+            onClick={() => { props.onStyleChange(brush, {color}); setOpen(null) }}><i /></button>
+        ))}
+      </div>}
       <span className="tb-divider" />
 
       <button className="tool-btn" title="撤销 (Ctrl+Z)" onClick={props.onUndo}>
         <Undo2 size={17} />
       </button>
-      <button className="tool-btn danger" title="清空本页" onClick={props.onClear}>
-        <Trash size={16} />
+      <button className="tool-btn" title="重做 (Ctrl+Shift+Z)" onClick={props.onRedo}>
+        <Redo2 size={17} />
       </button>
     </div>
   )

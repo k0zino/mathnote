@@ -7,6 +7,7 @@ struct InkCanvasConfig: Equatable {
     var size: Double = 1.0
     var eraserRadius: Double = 20
     var allowFingerDrawing: Bool = false
+    var paperGrid = false
     var bottomClearance: CGFloat = 84
     var sidePadding: CGFloat = 24
 }
@@ -64,6 +65,9 @@ final class InkPageView: UIView {
 
     private(set) var renderScale: CGFloat = 1.0
     private(set) var pageSize = CGSize(width: PageMetrics.width, height: PageMetrics.height)
+    var paperGrid = false {
+        didSet { if oldValue != paperGrid { invalidateFull() } }
+    }
     private(set) var strokes: [InkStroke] = []
 
     var onCommitStrokes: (([InkStroke]) -> Void)?
@@ -155,6 +159,19 @@ final class InkPageView: UIView {
         ctx.scaleBy(x: renderScale, y: renderScale)
         ctx.setFillColor(UIColor.white.cgColor)
         ctx.fill(CGRect(origin: .zero, size: pageSize))
+        if paperGrid {
+            ctx.setStrokeColor(UIColor(red: 0.88, green: 0.91, blue: 0.95, alpha: 1).cgColor)
+            ctx.setLineWidth(0.55)
+            for x in stride(from: CGFloat(20), to: pageSize.width, by: 20) {
+                ctx.move(to: CGPoint(x: x, y: 0))
+                ctx.addLine(to: CGPoint(x: x, y: pageSize.height))
+            }
+            for y in stride(from: CGFloat(20), to: pageSize.height, by: 20) {
+                ctx.move(to: CGPoint(x: 0, y: y))
+                ctx.addLine(to: CGPoint(x: pageSize.width, y: y))
+            }
+            ctx.strokePath()
+        }
         for stroke in strokes {
             InkRenderer.draw(stroke, in: ctx)
         }
@@ -578,6 +595,7 @@ final class InkCanvasView: UIScrollView {
         pageView.strokeSize = newConfig.size
         pageView.eraserRadius = newConfig.eraserRadius
         pageView.allowFingerDrawing = newConfig.allowFingerDrawing
+        pageView.paperGrid = newConfig.paperGrid
 
         if !wasConfigured || previous.allowFingerDrawing != newConfig.allowFingerDrawing {
             panGestureRecognizer.minimumNumberOfTouches = newConfig.allowFingerDrawing ? 2 : 1

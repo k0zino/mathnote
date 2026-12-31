@@ -10,39 +10,11 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.horizontalScroll
-import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.fillMaxHeight
-import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.*
-import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
-import androidx.compose.material3.OutlinedTextField
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.*
 import androidx.compose.runtime.saveable.rememberSaveable
-import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.semantics.selected
-import androidx.compose.ui.platform.LocalConfiguration
-import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.FilterChip
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Scaffold
-import androidx.compose.material3.Surface
-import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
-import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
@@ -56,13 +28,13 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import cn.mathnote.ink.InkBrush
 import cn.mathnote.ink.InkSurfaceView
 import cn.mathnote.ui.MathNoteTheme
-import kotlin.math.roundToInt
 
 class NotebookSession(application: Application) : AndroidViewModel(application) {
     val controller = NotebookController(application)
@@ -101,19 +73,21 @@ fun MathNoteApp(controller: NotebookController) {
     } }
     var strokeSize by remember(brush) { mutableFloatStateOf(widths[brush.ordinal]) }
     var color by remember(brush) { mutableStateOf(inkColors[swatches[brush.ordinal]]) }
-    var pressure by remember { mutableFloatStateOf(0f) }
     var revision by remember { mutableIntStateOf(0) }
     var selectingNotebook by rememberSaveable { mutableStateOf(true) }
     var focused by rememberSaveable { mutableStateOf(false) }
+    var pagesOpen by rememberSaveable { mutableStateOf(false) }
+    var menu by remember { mutableStateOf(false) }
+    var radius by rememberSaveable { mutableFloatStateOf(20f) }
+    var grid by remember { mutableStateOf(preferences.getBoolean("paper_grid", false)) }
     var renameDraft by remember { mutableStateOf<String?>(null) }
     var confirmDelete by remember { mutableStateOf(false) }
     var confirmClear by remember { mutableStateOf(false) }
     var eraserSelected by rememberSaveable { mutableStateOf(false) }
-    var erasing by remember { mutableStateOf(false) }
     var stylusOnly by remember { mutableStateOf(preferences.getBoolean("stylus_only", false)) }
 
     BackHandler(enabled = !selectingNotebook) {
-        if (focused) focused = false else selectingNotebook = true
+        if (pagesOpen) pagesOpen = false else if (focused) focused = false else selectingNotebook = true
     }
 
     if (selectingNotebook) {
@@ -183,175 +157,145 @@ fun MathNoteApp(controller: NotebookController) {
         )
     }
 
-    Scaffold(
-        topBar = {
-            TopAppBar(
-                navigationIcon = {
-                    IconButton(onClick = { focused = false; selectingNotebook = true }) {
-                        Icon(Icons.Default.Home, "返回笔记库")
-                    }
+    val desk = MaterialTheme.colorScheme.surfaceContainer
+    Column(Modifier.fillMaxSize().background(desk).safeDrawingPadding()) {
+        val spacious = window.screenWidthDp >= 1140
+        val compact = window.screenWidthDp < 900
+        val stacked = window.screenWidthDp < 920
+        val brushes: @Composable () -> Unit = {
+            WritingBar(
+                brush = if (eraserSelected) null else brush,
+                swatch = inkColors.indexOf(color), colors = inkColors,
+                width = if (eraserSelected) radius else strokeSize,
+                compact = !stacked && !spacious || window.screenWidthDp < 700, narrow = window.screenWidthDp < 600,
+                onBrush = { next ->
+                    eraserSelected = next == null
+                    if (next != null) brush = next
                 },
-                title = {
-                    Text(
-                        currentNotebook.name,
-                        modifier = Modifier.clickable(onClickLabel = "重命名笔记") { renameDraft = currentNotebook.name },
-                        style = MaterialTheme.typography.titleMedium,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
+                onColor = { index ->
+                    swatches[brush.ordinal] = index
+                    color = inkColors[index]
                 },
-                actions = {
-                    if (wide) {
-                        Text(if (erasing) "擦除中" else "压力 ${(pressure * 100).roundToInt()}%",
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            style = MaterialTheme.typography.labelMedium)
-                        TextButton(onClick = { fitWidth = !fitWidth }) { Text(if (fitWidth) "整页" else "适宽") }
-                        TextButton(enabled = canClear, onClick = { confirmClear = true }) { Text("清空") }
+                onWidth = { size ->
+                    if (eraserSelected) radius = size else {
+                        widths[brush.ordinal] = size
+                        strokeSize = size
                     }
-                    TextButton(
-                        enabled = canUndo,
-                        onClick = {
-                            if (controller.undo()) revision++
-                        },
-                    ) { Text("撤销") }
-                    TextButton(
-                        enabled = canRedo,
-                        onClick = {
-                            if (controller.redo()) revision++
-                        },
-                    ) { Text("重做") }
-                    TextButton(onClick = { focused = !focused }) { Text(if (focused) "展开" else "专注") }
                 },
             )
-        },
-    ) { padding ->
-        Column(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(padding),
-        ) {
-            if (controller.persistenceFailed) {
-                Text(
-                    "保存失败，请检查设备存储空间",
-                    modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp),
-                    color = MaterialTheme.colorScheme.error,
-                    style = MaterialTheme.typography.bodySmall,
-                )
-            }
-            Surface(shadowElevation = 2.dp) {
-                Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
-                    Row(
-                        Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 12.dp, vertical = 4.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(if (window.screenWidthDp < 810) 1.dp else 5.dp),
-                    ) {
-                        InkBrush.entries.forEach { item ->
-                            InkTool(item, !eraserSelected && brush == item) {
-                                brush = item
-                                eraserSelected = false
-                            }
-                        }
-                        InkTool(null, eraserSelected) { eraserSelected = true }
-                        if (!focused) {
-                            if (!eraserSelected) {
-                                inkColors.forEachIndexed { index, item ->
-                                    Box(Modifier.size(40.dp)
-                                        .semantics {
-                                            contentDescription = listOf("黑色", "蓝色", "红色", "绿色", "黄色")[index]
-                                            selected = color == item
-                                        }
-                                        .clickable {
-                                            swatches[brush.ordinal] = index
-                                            color = item
-                                        }
-                                        .padding(4.dp)
-                                        .border(2.dp, if (color == item) MaterialTheme.colorScheme.primary
-                                            else Color.Transparent, CircleShape)
-                                        .padding(4.dp)
-                                        .background(item, CircleShape))
-                                }
-                                listOf("细" to .6f, "中" to 1f, "粗" to 1.8f).forEach { (label, size) ->
-                                    StrokeWidth(label, size, strokeSize == size) {
-                                        widths[brush.ordinal] = size
-                                        strokeSize = size
-                                    }
-                                }
-                            }
-                            FilterChip(
-                                selected = stylusOnly,
-                                onClick = {
-                                    stylusOnly = !stylusOnly
-                                    preferences.edit().putBoolean("stylus_only", stylusOnly).apply()
-                                },
-                                label = { Text("仅手写笔") },
-                            )
-                        }
+        }
+        Row(Modifier.fillMaxWidth().padding(horizontal = if (compact) 8.dp else 18.dp, vertical = 8.dp),
+            verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
+            Box(Modifier.weight(1f), contentAlignment = Alignment.CenterStart) {
+                ToolTray {
+                    ToolButton(R.drawable.nav_back, "返回笔记库") {
+                        pagesOpen = false
+                        focused = false
+                        selectingNotebook = true
                     }
-                    if (!wide && !focused) {
-                        Row(
-                            modifier = Modifier.horizontalScroll(rememberScrollState()),
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            IconButton(enabled = currentPageIndex > 0, onClick = {
-                                controller.selectPage(currentNotebook.pages[currentPageIndex - 1].id)
-                                revision++
-                            }) { Icon(Icons.Default.KeyboardArrowLeft, "上一页") }
-                            Text("${currentPageIndex + 1} / $pageCount", style = MaterialTheme.typography.labelLarge)
-                            IconButton(enabled = currentPageIndex < pageCount - 1, onClick = {
-                                controller.selectPage(currentNotebook.pages[currentPageIndex + 1].id)
-                                revision++
-                            }) { Icon(Icons.Default.KeyboardArrowRight, "下一页") }
-                            IconButton(onClick = { controller.addPage(); revision++ }) {
-                                Icon(Icons.Default.Add, "新建页面", tint = MaterialTheme.colorScheme.primary)
-                            }
-                            TextButton(enabled = canClear, onClick = { confirmClear = true }) { Text("清空") }
-                            TextButton(enabled = pageCount > 1, onClick = { confirmDelete = true }) { Text("删页") }
+                    ToolButton(R.drawable.nav_pages, "页面缩略图", selected = pagesOpen) {
+                        pagesOpen = !pagesOpen
+                    }
+                    if (spacious || (stacked && window.screenWidthDp >= 460)) {
+                        Column(Modifier.widthIn(max = 135.dp).clickable { renameDraft = currentNotebook.name }
+                            .padding(start = 6.dp, end = 12.dp)) {
+                            Text(currentNotebook.name, style = MaterialTheme.typography.titleSmall,
+                                maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            Text("第 ${currentPageIndex + 1} / $pageCount 页", style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant)
                         }
                     }
                 }
             }
-            Row(Modifier.fillMaxWidth().weight(1f)) {
-                if (wide && !focused) {
-                    TabletPages(
-                        currentNotebook,
-                        onSelect = { controller.selectPage(it); revision++ },
-                        onAdd = { controller.addPage(); revision++ },
-                        onDelete = { confirmDelete = true },
+            if (!stacked && !focused) brushes()
+            Box(Modifier.weight(1f), contentAlignment = Alignment.CenterEnd) {
+                ToolTray {
+                    ToolButton(R.drawable.nav_undo, "撤销", canUndo) { if (controller.undo()) revision++ }
+                    ToolButton(R.drawable.nav_redo, "重做", canRedo) { if (controller.redo()) revision++ }
+                    if (spacious || window.screenWidthDp in 480..919) {
+                        VerticalDivider(Modifier.height(20.dp))
+                        ToolButton(R.drawable.nav_add, "新建页面") { controller.addPage(); revision++ }
+                    }
+                    Box {
+                        ToolButton(if (focused) R.drawable.nav_settings else R.drawable.nav_more,
+                            if (focused) "显示工具栏" else "更多") {
+                            if (focused) focused = false else menu = true
+                        }
+                        DropdownMenu(expanded = menu, onDismissRequest = { menu = false },
+                            containerColor = MaterialTheme.colorScheme.surface,
+                            shape = RoundedCornerShape(18.dp), modifier = Modifier.width(228.dp)) {
+                            fun done() { menu = false }
+                            Text("${currentNotebook.name} · ${currentPageIndex + 1} / $pageCount",
+                                Modifier.padding(horizontal = 16.dp, vertical = 8.dp), maxLines = 1,
+                                overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.labelMedium)
+                            DropdownMenuItem(text = { Text("重命名笔记") }, onClick = { done(); renameDraft = currentNotebook.name })
+                            DropdownMenuItem(text = { Text("新建页面") }, onClick = { done(); controller.addPage(); revision++ })
+                            DropdownMenuItem(text = { Text("仅手写笔") }, trailingIcon = { Switch(stylusOnly, null) }, onClick = {
+                                stylusOnly = !stylusOnly
+                                preferences.edit().putBoolean("stylus_only", stylusOnly).apply()
+                            })
+                            DropdownMenuItem(text = { Text("显示方格") }, trailingIcon = { Switch(grid, null) }, onClick = {
+                                grid = !grid
+                                preferences.edit().putBoolean("paper_grid", grid).apply()
+                            })
+                            if (wide) DropdownMenuItem(text = { Text(if (fitWidth) "显示整页" else "适宽书写") },
+                                onClick = { done(); fitWidth = !fitWidth })
+                            DropdownMenuItem(text = { Text("专注书写") }, onClick = { done(); pagesOpen = false; focused = true })
+                            HorizontalDivider()
+                            DropdownMenuItem(text = { Text("清空笔迹") }, enabled = canClear,
+                                onClick = { done(); confirmClear = true })
+                            DropdownMenuItem(text = { Text("删除本页") }, enabled = pageCount > 1,
+                                onClick = { done(); confirmDelete = true })
+                        }
+                    }
+                }
+            }
+        }
+        if (stacked && !focused) Box(Modifier.align(Alignment.CenterHorizontally).padding(horizontal = 8.dp)) { brushes() }
+        if (controller.persistenceFailed) Text("保存失败，请检查设备存储空间", color = MaterialTheme.colorScheme.error)
+        Row(Modifier.fillMaxWidth().weight(1f)) {
+            if (pagesOpen) {
+                TabletPages(
+                    currentNotebook,
+                    onSelect = { controller.selectPage(it); revision++ },
+                    onAdd = { controller.addPage(); revision++ },
+                    onDelete = { confirmDelete = true },
+                )
+            }
+            AndroidView(
+                modifier = Modifier
+                    .fillMaxHeight()
+                    .padding(start = if (wide && fitWidth) 36.dp else 0.dp)
+                    .clipToBounds()
+                    .weight(1f),
+                factory = { viewContext ->
+                    InkSurfaceView(viewContext).apply {
+                        onStrokeFinished = {
+                            controller.replaceCurrentStrokes(it)
+                            revision++
+                        }
+                    }
+                },
+                update = { view ->
+                    view.loadPage(
+                        currentNotebook.id,
+                        currentPage.id,
+                        currentPage.strokes,
+                        pageRevision,
                     )
-                }
-                AndroidView(
-                    modifier = Modifier
-                        .fillMaxHeight()
-                        .clipToBounds()
-                        .weight(1f),
-                    factory = { viewContext ->
-                        InkSurfaceView(viewContext).apply {
-                            onStrokeFinished = {
-                                controller.replaceCurrentStrokes(it)
-                                revision++
-                            }
-                            onPressureChanged = { pressure = it }
-                            onErasingChanged = { erasing = it }
-                        }
-                    },
-                    update = { view ->
-                        view.loadPage(
-                            currentNotebook.id,
-                            currentPage.id,
-                            currentPage.strokes,
-                            pageRevision,
-                        )
-                        view.setViewport(wide && fitWidth, position)
-                        view.brush = brush
-                        view.strokeSize = strokeSize
-                        view.inkColor = color.toArgb()
-                        view.isEraserTool = eraserSelected
-                        view.stylusOnly = stylusOnly
-                    },
-                )
-                if (wide && fitWidth) {
-                    PaperScrollBar(position) { position = it }
-                }
+                    view.setViewport(wide && fitWidth, position)
+                    view.deskColor = desk.toArgb()
+                    view.paperGrid = grid
+                    view.eraserRadius = radius
+                    view.brush = brush
+                    view.strokeSize = strokeSize
+                    view.inkColor = color.toArgb()
+                    view.isEraserTool = eraserSelected
+                    view.stylusOnly = stylusOnly
+                },
+            )
+            if (wide && fitWidth) {
+                PaperScrollBar(position) { position = it }
             }
         }
     }

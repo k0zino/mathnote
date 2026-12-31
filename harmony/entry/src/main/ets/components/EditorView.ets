@@ -17,6 +17,10 @@ import { InkCanvas } from './InkCanvas';
 
 const MIN_SIZE: number = 0.5;
 const MAX_SIZE: number = 3.0;
+const NIBS: Resource[] = [
+  $r('app.media.nib_pen'), $r('app.media.nib_ballpoint'), $r('app.media.nib_fountain'),
+  $r('app.media.nib_highlighter'), $r('app.media.nib_eraser')
+];
 
 @Component
 export struct EditorView {
@@ -37,8 +41,11 @@ export struct EditorView {
   @State canRedo: boolean = false;
   @State stylusOnly: boolean = false;
   @State saveLabel: string = '';
-  @State inputHint: string = '';
   @State focused: boolean = false;
+  @State pagesOpen: boolean = false;
+  @State singleRow: boolean = false;
+  @State showBrush: boolean = false;
+  @State grid: boolean = false;
   @State wide: boolean = false;
   @State fitWidth: boolean = true;
   @State scrollFraction: number = 0;
@@ -52,6 +59,7 @@ export struct EditorView {
   aboutToAppear(): void {
     const c = this.controller;
     this.stylusOnly = c.getPrefBool('stylusOnly', false);
+    this.grid = c.getPrefBool('paperGrid', false);
     const savedTool = c.getPrefNumber('currentTool', ToolKind.Pen);
     this.tool = savedTool >= 0 && savedTool < ALL_TOOLS.length ? savedTool : ToolKind.Pen;
     for (let i = 0; i < ALL_TOOLS.length; i++) {
@@ -154,7 +162,7 @@ export struct EditorView {
   private addPage(): void {
     this.controller.addPage();
     this.syncAll();
-    if (this.wide && !this.focused) {
+    if (this.pagesOpen) {
       this.pageScroller.scrollEdge(Edge.Bottom);
     }
   }
@@ -284,188 +292,152 @@ export struct EditorView {
     return page ? page.strokes : [];
   }
 
+  @Builder
+  iconButton(icon: Resource, hint: string, enabled: boolean, action: () => void) {
+    Button({ type: ButtonType.Circle }) {
+      SymbolGlyph(icon).fontSize(22)
+    }
+      .width(44).height(44).buttonStyle(ButtonStyleMode.TEXTUAL)
+      .accessibilityText(hint)
+      .enabled(enabled)
+      .onClick(() => { action(); })
+  }
+
+  @Builder
+  writingBar() {
+    Row() {
+      ForEach(ALL_TOOLS, (item: ToolKind) => {
+        Image(NIBS[item]).objectFit(ImageFit.Contain)
+          .width(44).height(60)
+          .translate({ y: this.tool === item ? 5 : 16 })
+          .animation({ duration: 150 })
+          .accessibilityText(toolShortLabel(item))
+          .onClick(() => {
+            if (this.tool === item) {
+              this.showBrush = !this.showBrush;
+            } else {
+              this.selectTool(item);
+              this.showBrush = false;
+            }
+          })
+      }, (item: ToolKind) => item.toString())
+      Divider().vertical(true).height(24).margin({ left: 6, right: 6 })
+      ForEach([0.6, 1.0, 1.8], (width: number) => {
+        Row() {
+          Circle().width(width * 7 + 1).height(width * 7 + 1)
+            .fill(width === this.strokeSize ? '#3b64dc' : '#52617a')
+        }
+        .width(38).height(38).borderRadius(19).justifyContent(FlexAlign.Center)
+        .backgroundColor(width === this.strokeSize ? '#edf2ff' : Color.Transparent)
+        .accessibilityText(`粗细 ${width}`)
+        .onClick(() => { this.changeSize(width, SliderChangeMode.Click); })
+      }, (width: number) => width.toString())
+      if (this.tool !== ToolKind.Eraser) {
+        Divider().vertical(true).height(24).margin({ left: 6, right: 6 })
+        ForEach(PALETTE, (hex: string) => {
+          Row() {
+            Circle().width(22).height(22).fill(hex)
+          }
+          .justifyContent(FlexAlign.Center).width(30).height(30).borderRadius(15)
+          .border({ width: 2, color: this.color === hex ? hex : Color.Transparent })
+          .margin({ left: 6, right: 6 })
+          .accessibilityText(`笔色 ${hex}`)
+          .onClick(() => { this.selectColor(hex); })
+        }, (hex: string) => hex)
+      }
+    }
+    .height(60).padding({ left: 14, right: 14 })
+    .borderRadius(30).backgroundBlurStyle(BlurStyle.COMPONENT_THICK).clip(true)
+  }
+
+  @Builder
+  moreActions() {
+    Menu() {
+      MenuItem({ content: this.stylusOnly ? '允许手指书写' : '仅手写笔' })
+        .onClick(() => { this.toggleStylusOnly(!this.stylusOnly); })
+      MenuItem({ content: this.grid ? '隐藏方格' : '显示方格' })
+        .onClick(() => {
+          this.grid = !this.grid;
+          this.controller.setPrefBool('paperGrid', this.grid);
+        })
+      if (this.wide) {
+        MenuItem({ content: this.fitWidth ? '显示整页' : '适宽书写' })
+          .onClick(() => { this.fitWidth = !this.fitWidth; })
+      }
+      MenuItem({ content: this.focused ? '显示工具栏' : '专注书写' })
+        .onClick(() => {
+          this.focused = !this.focused;
+          this.showBrush = false;
+          this.pagesOpen = false;
+        })
+      MenuItem({ content: '清空笔迹' }).enabled(this.strokes.length > 0)
+        .onClick(() => { this.confirmClear(); })
+      MenuItem({ content: '删除本页' }).enabled(this.pageCount > 1)
+        .onClick(() => { this.deletePage(); })
+    }
+  }
+
   build() {
     Column() {
-      // Top bar
       Row() {
-        Text('‹ 笔记库')
-          .fontSize(14)
-          .fontColor('#3b64dc')
-          .padding({ left: 12, right: 10, top: 8, bottom: 8 })
-          .onClick(() => {
-            this.onBack();
-          })
-        Column() {
-          Text(this.notebookName)
-            .fontSize(15)
-            .fontWeight(FontWeight.Medium)
-            .fontColor('#1f2328')
-            .maxLines(1)
-            .textOverflow({ overflow: TextOverflow.Ellipsis })
-          Text(this.saveLabel)
-            .fontSize(10)
-            .fontColor(this.controller.persistenceFailed ? '#d1242f' : '#687790')
-            .margin({ top: 1 })
-        }
-        .alignItems(HorizontalAlign.Start)
-        .layoutWeight(1)
-
-        if (this.wide) {
-          Text('仅手写笔').fontSize(14).fontColor('#52617a')
-          Toggle({ type: ToggleType.Switch, isOn: this.stylusOnly })
-            .selectedColor('#3b64dc')
-            .onChange((isOn: boolean) => { this.toggleStylusOnly(isOn); })
-          this.barButton(this.fitWidth ? '整页' : '适宽', true, () => { this.fitWidth = !this.fitWidth; })
-        }
-        this.barButton('撤销', this.canUndo, () => {
-          this.undo();
-        })
-        this.barButton('重做', this.canRedo, () => {
-          this.redo();
-        })
-        this.barButton('清空', this.strokes.length > 0, () => {
-          this.confirmClear();
-        })
-      }
-      .width('100%')
-      .padding({ left: 4, right: 10, top: 6, bottom: 6 })
-      .backgroundColor('#ffffff')
-      .border({ width: { bottom: 1 }, color: '#e2e7f0' })
-
-      Column({ space: 4 }) {
-        // Input hint + page controls
-        if (!this.focused && !this.wide) {
-          Row() {
-            Text(this.inputHint.length > 0 ? this.inputHint : '页面')
-              .fontSize(11)
-              .fontColor('#687790')
-              .layoutWeight(1)
-              .maxLines(1)
-              .textOverflow({ overflow: TextOverflow.Ellipsis })
-            this.barButton('‹', this.pageIndex > 0, () => {
-              this.goToPage(this.pageIndex - 1);
-            })
-            Text(`${this.pageIndex + 1} / ${this.pageCount}`)
-              .fontSize(12)
-              .fontColor('#1f2328')
-              .margin({ left: 6, right: 2 })
-            this.barButton('›', this.pageIndex < this.pageCount - 1, () => {
-              this.goToPage(this.pageIndex + 1);
-            })
-            this.barButton('＋页', true, () => {
-              this.addPage();
-            })
-            this.barButton('删页', this.pageCount > 1, () => {
-              this.deletePage();
-            })
-          }
-          .width('100%')
-        }
-
-        Flex({
-          direction: this.wide ? FlexDirection.Row : FlexDirection.Column,
-          alignItems: ItemAlign.Center,
-          justifyContent: FlexAlign.SpaceBetween
-        }) {
-          // Tools
-          Row() {
-            ForEach(ALL_TOOLS, (item: ToolKind) => {
-              Button(toolShortLabel(item))
-                .fontSize(13)
-                .height(36)
-                .layoutWeight(1)
-                .margin({ left: 3, right: 3 })
-                .padding({ left: 0, right: 0 })
-                .backgroundColor(this.tool === item ? '#3b64dc' : '#edf1f8')
-                .fontColor(this.tool === item ? '#ffffff' : '#1f2328')
-                .borderRadius(10)
-                .onClick(() => {
-                  this.selectTool(item);
-                })
-            }, (item: ToolKind) => item.toString())
-            Button(this.focused ? '展开' : '专注')
-              .fontSize(13)
-              .height(36)
-              .layoutWeight(1)
-              .padding(0)
-              .backgroundColor('#ffffff')
-              .fontColor('#3b64dc')
-              .onClick(() => { this.focused = !this.focused; })
-          }
-          .width(this.wide && !this.focused ? '43%' : '100%')
-
-          // Palette + size slider
-          if (!this.focused) {
-            Row() {
-              ForEach(PALETTE, (hex: string) => {
-                Row() {
-                }
-                .width(24)
-                .height(24)
-                .borderRadius(12)
-                .backgroundColor(hex)
-                .border({
-                  width: this.color === hex ? 3 : 1,
-                  color: this.color === hex ? '#1f2328' : '#d4dbe7'
-                })
-                .margin({ right: 5 })
-                .onClick(() => {
-                  this.selectColor(hex);
-                })
-              }, (hex: string) => hex)
-
-              Slider({
-                value: this.strokeSize,
-                min: MIN_SIZE,
-                max: MAX_SIZE,
-                step: 0.1,
-                style: SliderStyle.OutSet
-              })
-                .layoutWeight(1)
-                .selectedColor('#3b64dc')
-                .trackColor('#e2e7f0')
-                .blockColor('#ffffff')
-                .onChange((value: number, mode: SliderChangeMode) => {
-                  this.changeSize(value, mode);
-                })
-
-              Text(this.sizeLabel())
-                .fontSize(11)
-                .fontColor('#687790')
-                .width(58)
-                .textAlign(TextAlign.End)
+        Row() {
+          this.iconButton($r('sys.symbol.chevron_left'), '返回笔记库', true, () => { this.onBack(); })
+          this.iconButton(this.pagesOpen ? $r('sys.symbol.close_sidebar') : $r('sys.symbol.open_sidebar'),
+            '页面缩略图', true, () => { this.pagesOpen = !this.pagesOpen; })
+          if (this.wide) {
+            Column() {
+              Text(this.notebookName).fontSize(14).fontWeight(FontWeight.Medium)
+                .fontColor($r('sys.color.font_primary')).maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
+              Text(`第 ${this.pageIndex + 1} / ${this.pageCount} 页`).fontSize(11).fontColor($r('sys.color.font_secondary'))
             }
-            .width(this.wide ? '55%' : '100%')
-
-          }
-          if (!this.wide && !this.focused) {
-            Row() {
-              Text('仅手写笔 · 防止手掌误触')
-                .fontSize(12)
-                .fontColor('#52617a')
-                .layoutWeight(1)
-              Toggle({ type: ToggleType.Switch, isOn: this.stylusOnly })
-                .selectedColor('#3b64dc')
-                .onChange((isOn: boolean) => {
-                  this.toggleStylusOnly(isOn);
-                })
-            }
-            .width('100%')
+            .alignItems(HorizontalAlign.Start).width(106)
           }
         }
-        .width('100%')
-        .height(this.wide || this.focused ? 46 : 128)
+        .padding({ left: 5, right: 5 }).height(52)
+        if (this.singleRow && !this.focused) {
+          this.writingBar()
+        }
+        Row() {
+          this.iconButton($r('sys.symbol.undo'), '撤销', this.canUndo, () => { this.undo(); })
+          this.iconButton($r('sys.symbol.redo'), '重做', this.canRedo, () => { this.redo(); })
+          this.iconButton($r('sys.symbol.plus_square'), '新建页面', true, () => { this.addPage(); })
+          Button({ type: ButtonType.Circle }) {
+            SymbolGlyph($r('sys.symbol.more')).fontSize(22)
+          }
+          .width(44).height(44).buttonStyle(ButtonStyleMode.TEXTUAL)
+          .accessibilityText('更多').bindMenu(this.moreActions)
+        }
+        .height(52).padding({ left: 6, right: 6 }).borderRadius(26).backgroundBlurStyle(BlurStyle.COMPONENT_THICK)
       }
-      .width('100%')
-      .padding({ left: 12, right: 12, bottom: 6 })
-      .backgroundColor('#ffffff')
-
+      .width('100%').justifyContent(FlexAlign.SpaceBetween).padding(10)
+      if (!this.singleRow && !this.focused) {
+        Scroll() {
+          this.writingBar()
+        }
+        .scrollable(ScrollDirection.Horizontal).scrollBar(BarState.Off)
+        .height(60).constraintSize({ maxWidth: '96%' })
+      }
+      if (this.showBrush) {
+        Row() {
+          Text(`${toolShortLabel(this.tool)} · ${this.sizeLabel()}`).fontSize(13).fontColor('#52617a')
+          Slider({ value: this.strokeSize, min: MIN_SIZE, max: MAX_SIZE, step: 0.1 })
+            .layoutWeight(1).selectedColor('#3b64dc')
+            .onChange((value: number, mode: SliderChangeMode) => { this.changeSize(value, mode); })
+          this.barButton('完成', true, () => { this.showBrush = false; })
+        }
+        .width('94%').constraintSize({ maxWidth: 480 }).height(48).borderRadius(16)
+        .backgroundColor('#ffffff').padding({ left: 14, right: 8 })
+      }
+      if (this.controller.persistenceFailed) {
+        Text(this.saveLabel).fontSize(13).fontColor('#d1242f')
+      }
       Row() {
-        if (this.wide && !this.focused) {
+        if (this.pagesOpen) {
           this.pageRail()
         }
         Stack() {
           InkCanvas({
+            paperGrid: this.grid,
             pageKey: this.pageKey,
             fitWidth: this.wide && this.fitWidth,
             scrollFraction: this.scrollFraction,
@@ -481,14 +453,11 @@ export struct EditorView {
             onEraseStrokes: (ids: string[]) => {
               this.handleEraseStrokes(ids);
             },
-            onInputHint: (hint: string) => {
-              this.inputHint = hint;
-            }
           })
         }
         .layoutWeight(1)
         .height('100%')
-        .margin({ left: 8, right: 8, top: 4, bottom: 4 })
+        .margin({ left: this.wide && this.fitWidth ? 48 : 8, right: 8, top: 4, bottom: 4 })
         .borderRadius(10)
         .clip(true)
 
@@ -496,8 +465,9 @@ export struct EditorView {
           Slider({ value: this.scrollFraction, min: 0, max: 1, step: 0.001, direction: Axis.Vertical })
             .width(44)
             .height('96%')
-            .selectedColor('#3b64dc')
-            .trackColor('#cdd8eb')
+            .selectedColor('#dce2ed')
+            .trackColor('#dce2ed').trackThickness(3).blockColor('#adb8c8')
+            .blockSize({ width: 10, height: 24 })
             .accessibilityText('上下滚动纸张')
             .onChange((value: number) => { this.scrollFraction = value; })
         }
@@ -507,8 +477,9 @@ export struct EditorView {
     }
     .width('100%')
     .height('100%')
-    .backgroundColor('#e8edf6')
+    .backgroundColor($r('sys.color.background_primary'))
     .onAreaChange((_old: Area, area: Area) => {
+      this.singleRow = Number(area.width) >= 1120;
       this.wide = Number(area.width) >= 800 && Number(area.width) > Number(area.height);
     })
   }

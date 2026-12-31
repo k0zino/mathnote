@@ -42,6 +42,7 @@ export class InkEngine {
 
   private strokes: Stroke[] = []
   private undoStack: Stroke[][] = []
+  private redoStack: Stroke[][] = []
 
   private tool: Tool = 'pen'
   private toolStyles: Record<StrokeTool, ToolStyle> = cloneToolStyles()
@@ -352,6 +353,7 @@ export class InkEngine {
     this.baseHeight = height
     this.strokes = strokes.slice()
     this.undoStack = []
+    this.redoStack = []
     this.resize()
     if (this.infinite) this.centerContent()
   }
@@ -359,7 +361,17 @@ export class InkEngine {
   undo(): void {
     const prev = this.undoStack.pop()
     if (!prev) return
+    this.redoStack.push(this.strokes.slice())
     this.strokes = prev
+    this.redrawAll()
+    this.notifyChange()
+  }
+
+  redo(): void {
+    const next = this.redoStack.pop()
+    if (!next) return
+    this.undoStack.push(this.strokes.slice())
+    this.strokes = next
     this.redrawAll()
     this.notifyChange()
   }
@@ -705,6 +717,7 @@ export class InkEngine {
   // ---------------------------------------------------------------- drawing
 
   private pushUndo(): void {
+    this.redoStack = []
     this.undoStack.push(this.strokes.slice())
     if (this.undoStack.length > 120) this.undoStack.shift()
   }

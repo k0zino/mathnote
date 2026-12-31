@@ -14,6 +14,8 @@ struct EditorView: View {
     @State private var renameDraft = ""
     @State private var isDrawing = false
     @State private var focused = false
+    @State private var pagesOpen = false
+    @AppStorage("mathnote.grid") private var grid = false
 
     private var isRegular: Bool { hSize == .regular }
     private var currentPage: NotePage { notebook.currentPage }
@@ -26,6 +28,7 @@ struct EditorView: View {
             size: settings.currentSize,
             eraserRadius: settings.eraserRadius,
             allowFingerDrawing: settings.allowFingerDrawing,
+            paperGrid: grid,
             bottomClearance: 12,
             sidePadding: isRegular ? 36 : 12
         )
@@ -36,24 +39,29 @@ struct EditorView: View {
     }
 
     var body: some View {
-        VStack(spacing: 0) {
-            topBar
-            ToolPalette(showSettings: $showSettings, isRegular: isRegular)
-            GeometryReader { geo in
-                let sidebar = geo.size.width >= 780 && geo.size.width > geo.size.height
-                let layout = sidebar ? AnyLayout(HStackLayout(spacing: 0)) : AnyLayout(VStackLayout(spacing: 0))
-                layout {
-                    if sidebar && !focused {
+        GeometryReader { geo in
+            let sidebar = geo.size.width >= 700
+            VStack(spacing: 0) {
+                if !focused {
+                    ToolPalette(showSettings: $showSettings, isRegular: isRegular)
+                        .padding(.horizontal, 10).padding(.vertical, 6)
+                }
+                HStack(spacing: 0) {
+                    if sidebar && pagesOpen {
                         PageBar(notebook: notebook, isRegular: isRegular, sidebar: true)
                     }
                     canvasArea
-                    if !sidebar && !focused {
-                        PageBar(notebook: notebook, isRegular: isRegular)
-                    }
+                }
+                if !sidebar && pagesOpen {
+                    PageBar(notebook: notebook, isRegular: false)
                 }
             }
         }
         .background(Theme.desk.ignoresSafeArea())
+        .navigationTitle(notebook.name)
+        .navigationBarTitleDisplayMode(.inline)
+        .toolbarRole(.editor)
+        .toolbar { editorTools }
         .alert("清空当前页？", isPresented: $showClearConfirm) {
             Button("取消", role: .cancel) {}
             Button("清空", role: .destructive) {
@@ -75,76 +83,52 @@ struct EditorView: View {
 
     // MARK: Top bar
 
-    private var topBar: some View {
-        HStack(spacing: isRegular ? 8 : 4) {
-            Button {
-                controller.closeNotebook()
-            } label: {
-                HStack(spacing: 4) {
-                    Image(systemName: "chevron.left")
-                        .font(.system(size: 16, weight: .semibold))
-                    if isRegular {
-                        Text("笔记库")
-                            .font(.system(size: 14, weight: .semibold))
+    @ToolbarContentBuilder
+    private var editorTools: some ToolbarContent {
+        ToolbarItem(placement: .topBarLeading) {
+            Toggle(isOn: $pagesOpen) {
+                Label("页面缩略图", systemImage: "sidebar.left")
+            }
+            .toggleStyle(.button)
+        }
+        if isRegular {
+            ToolbarItem(placement: .principal) {
+                Button {
+                    renameDraft = notebook.name
+                    showRename = true
+                } label: {
+                    VStack(spacing: 1) {
+                        Text(notebook.name).font(.headline).lineLimit(1)
+                        Text("第 \(notebook.currentPageIndex + 1) / \(notebook.pages.count) 页")
+                            .font(.caption2).foregroundStyle(.secondary)
                     }
-                }
-                .foregroundStyle(Theme.text2)
-                .padding(.horizontal, isRegular ? 10 : 4)
-                .frame(height: 36)
-                .background(
-                    RoundedRectangle(cornerRadius: 10, style: .continuous)
-                        .fill(Theme.surface2.opacity(isRegular ? 1 : 0))
-                )
-                .contentShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
-            }
-            .buttonStyle(PressableButtonStyle(scale: 0.94))
-            .accessibilityLabel("返回笔记库")
-
-            Button {
-                renameDraft = notebook.name
-                showRename = true
-            } label: {
-                HStack(spacing: 4) {
-                    Text(notebook.name)
-                        .font(.system(size: isRegular ? 18 : 16, weight: .semibold))
-                        .foregroundStyle(Theme.text)
-                        .lineLimit(1)
-                    Image(systemName: "chevron.down")
-                        .font(.system(size: 9, weight: .bold))
-                        .foregroundStyle(Theme.text3)
-                }
-                .padding(.horizontal, 6)
-                .frame(height: 36)
-                .contentShape(Rectangle())
-            }
-            .buttonStyle(PressableButtonStyle(scale: 0.97))
-            .accessibilityLabel("重命名笔记 \(notebook.name)")
-
-            Spacer(minLength: 4)
-
-            BarIconButton(symbol: focused ? "arrow.down.right.and.arrow.up.left" : "arrow.up.left.and.arrow.down.right",
-                          label: focused ? "显示页面" : "专注书写", tint: Theme.accent) {
-                focused.toggle()
-            }
-            BarIconButton(symbol: "arrow.uturn.backward", label: "撤销",
-                          showsLabel: isRegular, enabled: controller.canUndo, tint: Theme.text) {
-                controller.undo()
-            }
-            BarIconButton(symbol: "arrow.uturn.forward", label: "重做",
-                          showsLabel: isRegular, enabled: controller.canRedo, tint: Theme.text) {
-                controller.redo()
-            }
-            BarIconButton(symbol: "trash", label: "清空",
-                          showsLabel: isRegular, enabled: !currentPage.strokes.isEmpty, tint: Theme.danger) {
-                showClearConfirm = true
+                }.buttonStyle(.plain)
             }
         }
-        .padding(.horizontal, isRegular ? 14 : 8)
-        .frame(height: isRegular ? 54 : 48)
-        .frame(maxWidth: .infinity)
-        .background(Theme.surface.ignoresSafeArea(edges: .top))
-        .overlay(alignment: .bottom) {
-            Rectangle().fill(Theme.border).frame(height: 1)
+        ToolbarItemGroup(placement: .topBarTrailing) {
+            Button("撤销", systemImage: "arrow.uturn.backward") { controller.undo() }
+                .disabled(!controller.canUndo).keyboardShortcut("z")
+            Button("重做", systemImage: "arrow.uturn.forward") { controller.redo() }
+                .disabled(!controller.canRedo).keyboardShortcut("z", modifiers: [.command, .shift])
+            if isRegular {
+                Button("新建页面", systemImage: "doc.badge.plus") { controller.addPage() }
+            }
+            Menu("更多", systemImage: "ellipsis.circle") {
+                Section {
+                    Button("重命名笔记", systemImage: "pencil") { renameDraft = notebook.name; showRename = true }
+                    Button("新建页面", systemImage: "doc.badge.plus") { controller.addPage() }
+                }
+                Section {
+                    Toggle("仅 Apple Pencil", systemImage: "applepencil", isOn: Binding(
+                        get: { !settings.allowFingerDrawing }, set: { settings.allowFingerDrawing = !$0 }))
+                    Toggle("显示方格", systemImage: "square.grid.3x3", isOn: $grid)
+                    Button(focused ? "显示工具栏" : "专注书写", systemImage: "pencil.tip") {
+                        pagesOpen = false; focused.toggle()
+                    }
+                }
+                Button("清空笔迹", systemImage: "trash", role: .destructive) { showClearConfirm = true }
+                    .disabled(currentPage.strokes.isEmpty)
+            }
         }
     }
 
@@ -207,6 +191,7 @@ struct EditorView: View {
                 .multilineTextAlignment(.center)
         }
         .padding(20)
+        .environment(\.colorScheme, .light)
         .frame(maxWidth: 300)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .center)
         .allowsHitTesting(false)

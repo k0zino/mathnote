@@ -574,10 +574,10 @@ textarea {
 /* ------------------------------------------------------------------ 工具条 */
 
 .ink-toolbar {
-  position: absolute;
-  top: 16px;
-  left: 50%;
-  transform: translateX(-50%);
+  position: relative;
+  flex: none;
+  align-self: center;
+  margin: 12px 0 -6px;
   z-index: 20;
   display: flex;
   align-items: center;
@@ -939,19 +939,6 @@ textarea {
   color: var(--accent);
 }
 
-/* 工作区变窄时工具条换行，纸张同步下移，避免盖住 AI 面板或笔迹 */
-@container (max-width: 700px) {
-  .pages-stack {
-    padding-top: 36px;
-  }
-}
-
-@container (max-width: 480px) {
-  .pages-stack {
-    padding-top: 74px;
-  }
-}
-
 @media (max-width: 1100px) {
   .sidebar {
     flex-basis: 172px;
@@ -962,14 +949,6 @@ textarea {
     margin-left: -172px;
   }
 
-  .ai-panel {
-    flex-basis: 340px;
-    width: 340px;
-  }
-
-  .ai-panel-hidden {
-    margin-right: -340px;
-  }
 }
 
 .spin {
@@ -1113,8 +1092,9 @@ textarea {
 /* ------------------------------------------------------------------ AI 面板 */
 
 .ai-panel {
-  flex: 0 0 388px;
-  width: 388px;
+  --panel-width: clamp(326px, 32vw, 388px);
+  flex: 0 0 var(--panel-width);
+  width: var(--panel-width);
   display: flex;
   flex-direction: column;
   min-height: 0;
@@ -1129,7 +1109,7 @@ textarea {
 }
 
 .ai-panel-hidden {
-  margin-right: -388px;
+  margin-right: calc(-1 * var(--panel-width));
   opacity: 0;
   visibility: hidden;
   pointer-events: none;
@@ -1256,28 +1236,10 @@ textarea {
 }
 
 .ai-empty {
-  margin: auto;
-  max-width: 316px;
-  text-align: center;
-  padding: 28px 0;
-}
-
-.ai-empty-icon {
-  width: 52px;
-  height: 52px;
-  margin: 0 auto 16px;
-  display: grid;
-  place-items: center;
-  border-radius: 16px;
-  background: linear-gradient(135deg, var(--accent-soft), #fff);
-  border: 1px solid color-mix(in srgb, var(--accent) 16%, transparent);
-  color: var(--accent);
-  box-shadow: 0 10px 24px color-mix(in srgb, var(--accent) 12%, transparent);
-}
-
-.ai-empty-icon svg {
-  width: 24px;
-  height: 24px;
+  margin: 0 auto;
+  width: min(100%, 480px);
+  text-align: left;
+  padding: 14px 6px;
 }
 
 .ai-empty h3 {
@@ -1298,7 +1260,7 @@ textarea {
 .presets {
   display: flex;
   flex-direction: column;
-  gap: 8px;
+  gap: 2px;
   text-align: left;
 }
 
@@ -1306,21 +1268,14 @@ textarea {
   display: flex;
   align-items: center;
   gap: 10px;
-  padding: 10px 12px 10px 13px;
+  padding: 12px 6px;
   font-size: 12.5px;
   line-height: 1.5;
   text-align: left;
   color: var(--text-2);
   background: #fff;
-  border: 1px solid var(--border);
-  border-radius: 11px;
-  box-shadow: var(--shadow-xs);
-  transition:
-    border-color 0.15s ease,
-    color 0.15s ease,
-    background 0.15s ease,
-    transform 0.15s ease,
-    box-shadow 0.15s ease;
+  border-top: 1px solid var(--border);
+  transition: color .15s, background .15s;
 }
 
 .presets button svg {
@@ -1340,11 +1295,8 @@ textarea {
 }
 
 .presets button:hover {
-  border-color: color-mix(in srgb, var(--accent) 40%, var(--border));
   color: var(--accent);
   background: var(--accent-softer);
-  box-shadow: 0 3px 10px color-mix(in srgb, var(--accent) 10%, transparent);
-  transform: translateY(-1px);
 }
 
 .presets button:hover::after {

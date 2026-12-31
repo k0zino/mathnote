@@ -1,12 +1,14 @@
 import { useState } from 'react'
-import { FileUp, FolderOpen, History, Notebook, Plus, Search, SearchX, X } from 'lucide-react'
+import { FileUp, FolderOpen, Library, Search, Star, LayoutGrid, List, ArrowUpDown,
+  Plus, X, Notebook, Clock3, SearchX } from 'lucide-react'
 import type { PaperMode } from '../notebook'
 import { formatRelativeTime, type RecentDocument } from '../preferences'
-import { PaperArt } from './PaperArt'
+import { BookCover } from './BookCover'
 import './library.css'
 
 interface HomeScreenProps {
   recents: RecentDocument[]
+  onStar: (path: string) => void
   onCreate: (orientation: PaperMode) => void
   onOpenRecent: (path: string) => void
   onRemoveRecent: (path: string) => void
@@ -15,100 +17,82 @@ interface HomeScreenProps {
   importing: boolean
 }
 
-const papers = {
-  portrait: ['竖版笔记', 'A4 · 纵向'],
-  landscape: ['横版笔记', 'A4 · 横向'],
-  infinite: ['无边画布', '自由延展'],
-}
+const modes = ['portrait', 'landscape', 'infinite'] as const
+const labels = { portrait: '竖版笔记', landscape: '横版笔记', infinite: '无边画布' }
+const tabs = [['笔记库', Library], ['最近打开', Clock3], ['星标笔记', Star]] as const
 
 export function HomeScreen(props: HomeScreenProps) {
-  const [query, setQuery] = useState('')
+  const [tab, changeTab] = useState(0)
+  const [query, search] = useState('')
+  const [gallery, setGallery] = useState(() => localStorage.getItem('library-view') !== 'list')
+  const [alphabetical, setSort] = useState(false)
   const term = query.trim().toLowerCase()
-  const results = props.recents.filter(doc => doc.name.toLowerCase().includes(term))
+  const results = props.recents.filter(doc => (tab !== 2 || doc.starred) &&
+    doc.name.toLowerCase().includes(term))
+  if (alphabetical) results.sort((a, b) => a.name.localeCompare(b.name, 'zh'))
+  const home = tab === 0 && !term
 
-  return (
-    <main className="home">
-      <div className="library">
+  return <div className="home">
+    <aside>
+      <button className="create" onClick={() => props.onCreate('portrait')}><Plus />新建笔记</button>
+      {tabs.map(([text, Icon], index) => <button key={text} aria-current={tab === index}
+        onClick={() => { changeTab(index); search('') }}><Icon />{text}</button>)}
+      <hr />
+      <button onClick={props.onOpenFile}><FolderOpen />打开文件<kbd>{navigator.platform.includes('Mac') ? '⌘O' : 'Ctrl O'}</kbd></button>
+      <button onClick={props.onImportPdf} disabled={props.importing}><FileUp />{props.importing ? '导入中…' : '导入 PDF'}</button>
+    </aside>
+    <main className="shelf">
+      <div className="shelf-inner">
         <header>
-          <h1>笔记库</h1>
-          <button className="home-action" onClick={props.onImportPdf} disabled={props.importing}>
-            <FileUp size={17} />{props.importing ? '正在导入…' : '导入 PDF'}
-          </button>
-          <button className="home-action primary" onClick={props.onOpenFile} title="打开 .mnote 文件">
-            <FolderOpen size={17} />打开笔记
-          </button>
+          <h1>{tabs[tab][0]}</h1>
+          <label><Search size={16} />
+            <input type="search" placeholder="搜索笔记" aria-label="搜索笔记" value={query}
+              onChange={e => search(e.target.value)} onKeyDown={e => {
+                if (e.key === 'Enter' && !e.nativeEvent.isComposing && results.length === 1)
+                  props.onOpenRecent(results[0].path)
+              }}/>
+          </label>
         </header>
-        <h2><Plus size={19} />新建笔记</h2>
-        <div className="template-grid">
-          {(Object.keys(papers) as PaperMode[]).map(mode => (
-            <button key={mode} className="template-card" data-mode={mode}
-              onClick={() => props.onCreate(mode)}>
-              <strong>{papers[mode][0]}</strong>
-              <small>{papers[mode][1]}</small>
-              <span><Plus size={19} /></span>
-              <PaperArt mode={mode} />
+        {home && <section className="book-shelf" aria-label="快速新建">
+          {modes.map(mode => <button key={mode} className="template-card" data-mode={mode}
+            onClick={() => props.onCreate(mode)}>
+            <BookCover mode={mode} />
+            <b>{labels[mode]}</b>
+            <small>{mode === 'infinite' ? '自由延展' : `A4 · ${mode === 'portrait' ? '纵向' : '横向'}`}</small>
+          </button>)}
+          <button className="template-card" onClick={props.onImportPdf} disabled={props.importing}>
+            <span className="pdf-stack"><span>PDF</span><FileUp size={20} /></span>
+            <b>导入 PDF</b><small>在文档上批注</small>
+          </button>
+        </section>}
+        <div className="shelf-controls">
+          <h2>{term ? '搜索结果' : tab === 2 ? '已加星标' : '最近打开'}</h2>
+          <button onClick={() => setSort(!alphabetical)} title="切换排序方式">
+            <ArrowUpDown size={15} />{alphabetical ? '名称' : '最近打开'}</button>
+          <div>{[LayoutGrid, List].map((Icon, i) => (
+            <button key={i} title={i ? '列表视图' : '画廊视图'} aria-pressed={gallery === !i} onClick={() => {
+              setGallery(!i); localStorage.setItem('library-view', i ? 'list' : 'gallery')
+            }}><Icon size={16}/></button>
+          ))}</div>
+        </div>
+        {results.length ? <ul className={gallery ? 'gallery' : 'file-list'}>
+          {results.map(doc => <li key={doc.path}>
+            <button className="open-recent" title={doc.path} onClick={() => props.onOpenRecent(doc.path)}>
+              {gallery ? <BookCover mode={doc.orientation} /> : <Notebook size={20} />}
+              <span><b>{doc.name}</b><small>{doc.pageCount} 页 · {formatRelativeTime(doc.updatedAt)}</small></span>
             </button>
-          ))}
-        </div>
-        <div className="recent-heading">
-          <h2><History size={18} />最近打开</h2>
-          {!!props.recents.length && (
-            <label className="library-search">
-              <Search size={16} />
-              <input type="search" aria-label="搜索最近笔记" placeholder="搜索最近笔记"
-                value={query} onChange={e => setQuery(e.target.value)}
-                onKeyDown={e => {
-                  if (e.key === 'Enter' && !e.nativeEvent.isComposing && results.length === 1)
-                    props.onOpenRecent(results[0].path)
-                }} />
-            </label>
-          )}
-        </div>
-        {results.length ? (
-          <ul className="recent-list">
-            {results.map(doc => (
-              <li key={doc.path}>
-                <button className="open-recent" onClick={() => props.onOpenRecent(doc.path)} title={doc.path}>
-                  <Notebook size={20} />
-                  <span><b>{doc.name}</b><small>{doc.path}</small></span>
-                  <span>{papers[doc.orientation]?.[0]}</span>
-                  <span>{doc.pageCount} 页</span>
-                  <time>{formatRelativeTime(doc.updatedAt)}</time>
-                </button>
-                <button className="remove-recent" title="从最近列表移除，保留本地文件"
-                  aria-label={`从最近列表移除 ${doc.name}`}
-                  onClick={() => {
-                    if (props.recents.length === 1) setQuery('')
-                    props.onRemoveRecent(doc.path)
-                  }}><X size={16} /></button>
-              </li>
-            ))}
-          </ul>
-        ) : (
-          <div className="library-empty" role="status">
-            {props.recents.length ? <>
-              <SearchX size={32} />
-              <b>没有匹配的笔记</b>
-              <button onClick={() => setQuery('')}>清除搜索</button>
-            </> : <>
-              <svg width="112" height="78" viewBox="0 0 112 78" fill="none" aria-hidden="true">
-                <ellipse cx="55" cy="69" rx="42" ry="4" fill="#e7edf8"/>
-                <g stroke="#93a9d6" strokeWidth="1.6" strokeLinejoin="round">
-                  <rect x="37" y="9" width="43" height="55" rx="5" fill="#e3ebff" transform="rotate(14 58 36)"/>
-                  <g transform="rotate(-9 51 38)">
-                    <rect x="29" y="11" width="43" height="55" rx="5" fill="white"/>
-                    <path d="M38 11v55M26 22h6m-6 10h6m-6 10h6m-6 10h6M45 26h19M45 33h13" strokeLinecap="round"/>
-                    <path d="M44 53q6-20 11-6t10-5" stroke="#537de1" strokeWidth="2"/>
-                  </g>
-                  <path d="M13 34h7m-3.5-3.5v7M90 19h11m-5.5-5.5v11M87 56h6m-3-3v6"/>
-                </g>
-              </svg>
-              <b>还没有最近打开的笔记</b>
-              <span>选择上方的纸张开始书写，或打开已有的 .mnote 文件</span>
-            </>}
-          </div>
-        )}
+            <button className="star-file" aria-pressed={!!doc.starred}
+              title={doc.starred ? '取消星标' : '添加星标'} onClick={() => props.onStar(doc.path)}><Star size={16}/></button>
+            <button className="remove-recent" title="移除记录，保留本地文件" onClick={() => {
+              props.onRemoveRecent(doc.path)
+            }}><X size={16}/></button>
+          </li>)}
+        </ul> : <div className="empty-shelf" role="status">
+          {term ? <><SearchX/>没有匹配的笔记<button onClick={() => search('')}>清除搜索</button></> :
+            tab === 2 ? <><Star/>点击笔记旁的星标，把常用笔记放在这里</> :
+            <><Notebook/>打开或保存过的笔记会显示在这里<button onClick={props.onOpenFile}>打开本地笔记</button></>}
+        </div>}
       </div>
     </main>
-  )
+  </div>
 }

@@ -3,6 +3,7 @@
 import { NotebookController } from '../model/NotebookController';
 import { Notebook } from '../model/Types';
 import { formatDateTime } from '../model/Format';
+import { InkCanvas } from './InkCanvas';
 
 @Component
 export struct LibraryView {
@@ -15,6 +16,7 @@ export struct LibraryView {
   @State query: string = '';
   @State editingId: string = '';
   @State draft: string = '';
+  @State columns: number = 1;
 
   private matches(): Notebook[] {
     const term = this.query.trim().toLowerCase();
@@ -61,6 +63,19 @@ export struct LibraryView {
     });
   }
 
+  @Builder
+  searchField() {
+    Search({ value: this.query, placeholder: '搜索笔记' })
+      .backgroundColor('#ffffff')
+      .borderRadius(16)
+      .height(46)
+      .onChange((value: string) => {
+        this.query = value;
+        this.editingId = '';
+      })
+      .width(this.columns > 1 ? 280 : '94%')
+  }
+
   build() {
     Column() {
       Row() {
@@ -71,23 +86,16 @@ export struct LibraryView {
           .fontColor('#18243c')
           .margin({ left: 10 })
           .layoutWeight(1)
-        Text('笔记库').fontSize(16).fontColor('#52617a')
+        if (this.columns > 1) {
+          this.searchField()
+        }
       }
       .width('100%')
       .padding({ left: 20, right: 20, top: 20, bottom: 12 })
 
-      Search({ value: this.query, placeholder: '搜索笔记' })
-        .backgroundColor('#ffffff')
-        .borderRadius(14)
-        .height(46)
-        .border({ width: 1, color: '#e2e7f0' })
-        .margin({ bottom: 14 })
-        .onChange((value: string) => {
-          this.query = value;
-          this.editingId = '';
-        })
-        .width('100%')
-        .padding({ left: 16, right: 16 })
+      if (this.columns === 1) {
+        this.searchField()
+      }
 
       if (this.storageHint.length > 0) {
         Text(this.storageHint)
@@ -97,37 +105,26 @@ export struct LibraryView {
           .padding({ left: 20, right: 20, bottom: 8 })
       }
 
-      List({ space: 10 }) {
-        ListItem() {
-          Row() {
-            Column({ space: 8 }) {
-              Text('新建笔记').fontSize(20).fontWeight(FontWeight.Bold).fontColor('#18243c')
-              Text('空白竖版 · A4').fontSize(14).fontColor('#52617a')
-              Text('＋').fontSize(21).textAlign(TextAlign.Center).fontColor('#3b64dc')
-                .width(32).height(32).borderRadius(16).backgroundColor('#ffffff')
+      Text(this.query.trim() ? `搜索结果 · ${this.matches().length}` : '笔记库')
+        .fontSize(23).fontWeight(FontWeight.Bold).fontColor('#18243c')
+        .width('100%').padding(20)
+      List({ space: 18 }) {
+        if (!this.query.trim()) {
+          ListItem() {
+            Column({ space: 6 }) {
+              if (this.columns > 1) {
+                Image($r('app.media.cover_orbit')).width('100%').height(210)
+                  .objectFit(ImageFit.Contain).padding(16).backgroundColor('#ebeef4').borderRadius(14)
+              }
+              Text('＋ 新建笔记').fontSize(17).fontWeight(FontWeight.Medium).fontColor('#3b64dc')
+              Text('空白竖版 · A4').fontSize(12).fontColor('#52617a')
             }
-            .alignItems(HorizontalAlign.Start)
-            .layoutWeight(1)
-            .margin({ left: 20 })
-            Image($r('app.media.notepaper'))
-              .width('55%')
-              .constraintSize({ maxWidth: 192 })
-              .aspectRatio(192 / 132)
-              .alignSelf(ItemAlign.End)
+            .width('100%').padding({ bottom: 12, top: this.columns > 1 ? 0 : 14 })
+            .backgroundColor('#ffffff').borderRadius(14)
+            .onClick(() => { this.handleCreate(); })
           }
-          .width('100%')
-          .height(132)
-          .linearGradient({ angle: 90, colors: [['#ebf2ff', 0], ['#d6e5ff', 1]] })
-          .borderRadius(20)
-          .clip(true)
-          .onClick(() => { this.handleCreate(); })
         }
-        ListItem() {
-          Text(`${this.query.trim() ? '搜索结果' : '我的笔记'} · ${this.matches().length}`)
-            .fontSize(17).fontWeight(FontWeight.Medium).fontColor('#18243c')
-            .margin({ top: 12, bottom: 4 })
-        }
-        if (this.matches().length === 0) {
+        if (this.matches().length === 0 && this.query.trim()) {
           ListItem() {
             Text(this.notebooks.length ? '没有匹配的笔记' : '新建第一本笔记，开始书写')
               .width('100%').textAlign(TextAlign.Center).padding(32).fontColor('#52617a')
@@ -135,69 +132,66 @@ export struct LibraryView {
         }
         ForEach(this.matches(), (item: Notebook) => {
           ListItem() {
-            Row() {
-              if (this.editingId === item.id) {
-                TextInput({ text: this.draft, placeholder: '笔记名称' })
-                  .layoutWeight(1)
-                  .onChange((value: string) => { this.draft = value; })
-                Button('取消').fontSize(13).backgroundColor('#edf1f8').fontColor('#52617a')
-                  .onClick(() => { this.editingId = ''; })
-                Button('保存').fontSize(13).backgroundColor('#3b64dc')
-                  .enabled(this.draft.trim().length > 0)
-                  .onClick(() => {
-                    this.controller.renameNotebook(item.id, this.draft);
-                    this.editingId = '';
-                    this.query = '';
-                    this.reload();
-                  })
-              } else {
-                Column() {
-                  Text(item.name)
-                    .fontSize(17)
-                    .fontWeight(FontWeight.Medium)
-                    .fontColor('#18243c')
-                    .maxLines(1)
-                    .textOverflow({ overflow: TextOverflow.Ellipsis })
-                  Text(`${item.pages.length} 页 · 更新于 ${formatDateTime(item.updatedAt)}`)
-                    .fontSize(12)
-                    .fontColor('#52617a')
-                    .margin({ top: 4 })
+            Column() {
+              if (this.columns > 1) {
+                Stack() {
+                  InkCanvas({ pageKey: item.pages[0].id, strokes: item.pages[0].strokes })
+                    .hitTestBehavior(HitTestMode.None)
                 }
-                .alignItems(HorizontalAlign.Start)
-                .layoutWeight(1)
-                .onClick(() => {
-                  this.onOpen(item.id);
-                })
-
-                Button('改名')
-                  .fontSize(13)
-                  .height(40)
-                  .backgroundColor('#eef3ff')
-                  .fontColor('#1a56db')
-                  .margin({ left: 8 })
-                  .onClick(() => {
-                    this.draft = item.name;
-                    this.editingId = item.id;
-                  })
-                Button('删除')
-                  .fontSize(13)
-                  .height(40)
-                  .backgroundColor('#fff2f3')
-                  .fontColor('#d1242f')
-                  .margin({ left: 2 })
-                  .onClick(() => {
-                    this.confirmDelete(item);
-                  })
+                .width('100%').height(210).borderRadius(14).clip(true)
+                .onClick(() => { this.onOpen(item.id); })
               }
+              Row() {
+                if (this.editingId === item.id) {
+                  TextInput({ text: this.draft, placeholder: '笔记名称' })
+                    .layoutWeight(1)
+                    .onChange((value: string) => { this.draft = value; })
+                  Button('取消').fontSize(13).backgroundColor('#edf1f8').fontColor('#52617a')
+                    .onClick(() => { this.editingId = ''; })
+                  Button('保存').fontSize(13).backgroundColor('#3b64dc')
+                    .enabled(this.draft.trim().length > 0)
+                    .onClick(() => {
+                      this.controller.renameNotebook(item.id, this.draft);
+                      this.editingId = '';
+                      this.query = '';
+                      this.reload();
+                    })
+                } else {
+                  Column() {
+                    Text(item.name)
+                      .fontSize(17)
+                      .fontWeight(FontWeight.Medium)
+                      .fontColor('#18243c')
+                      .maxLines(1)
+                      .textOverflow({ overflow: TextOverflow.Ellipsis })
+                    Text(`${item.pages.length} 页 · 更新于 ${formatDateTime(item.updatedAt)}`)
+                      .fontSize(12)
+                      .fontColor('#52617a')
+                      .margin({ top: 4 })
+                  }
+                  .alignItems(HorizontalAlign.Start)
+                  .layoutWeight(1)
+                  .onClick(() => {
+                    this.onOpen(item.id);
+                  })
+
+                  SymbolGlyph($r('sys.symbol.more')).fontSize(22).width(44).height(44)
+                    .accessibilityText('更多操作')
+                    .bindMenu([
+                      { value: '重命名', action: () => { this.draft = item.name; this.editingId = item.id; } },
+                      { value: '删除笔记', action: () => { this.confirmDelete(item); } }
+                    ])
+                }
+              }
+              .width('100%')
+              .padding({ left: 12, right: 4, top: 8, bottom: 8 })
             }
-            .width('100%')
-            .padding(14)
             .backgroundColor('#ffffff')
             .borderRadius(14)
-            .border({ width: 1, color: '#e2e7f0' })
           }
         }, (item: Notebook) => `${item.id}-${item.updatedAt}-${item.pages.length}`)
       }
+      .lanes(this.columns, 16)
       .layoutWeight(1)
       .width('100%')
       .height('100%')
@@ -208,5 +202,8 @@ export struct LibraryView {
     .constraintSize({ maxWidth: 1024 })
     .height('100%')
     .backgroundColor('#f7f9fd')
+    .onAreaChange((_old: Area, area: Area) => {
+      this.columns = Math.max(1, Math.floor(Number(area.width) / 250));
+    })
   }
 }

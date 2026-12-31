@@ -11,7 +11,6 @@ struct MathNoteApp: App {
                 .environmentObject(controller)
                 .environmentObject(settings)
                 .tint(Theme.accent)
-                .preferredColorScheme(.light)
         }
     }
 }

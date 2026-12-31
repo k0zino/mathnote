@@ -1,6 +1,6 @@
 # MathNote for iOS / iPadOS
 
-MathNote 的原生 iOS / iPadOS 客户端：面向 iPad 的手写数学笔记应用，支持 Apple Pencil 压感与防误触，同时适配 iPhone（竖屏 / 横屏）与 iPad 分屏。界面为浅色纸感风格（强调色 `#3b64dc`、白色卡片、暖灰桌面 `#e9e8e3`、中文界面），与桌面版设计语言一致。
+MathNote 的原生 iOS / iPadOS 客户端：面向 iPad 的手写数学笔记应用，支持 Apple Pencil 压感与防误触，同时适配 iPhone（竖屏 / 横屏）与 iPad 分屏。工具栏和笔记库使用系统颜色，纸张保持白底。
 
 - 手写画布是自研的 UIKit 视图，通过 `UIViewRepresentable` 包进 SwiftUI，**没有使用 PencilKit 的绘图模型**。
 - 笔迹几何直接调用仓库里的共享 C++ 内核 `android/core/ink_core.cpp`（不复制、不分叉），由 Objective-C++ 桥接给 Swift。
@@ -22,12 +22,12 @@ MathNote 的原生 iOS / iPadOS 客户端：面向 iPad 的手写数学笔记应
 | 页面 | 820 × 1160 文档坐标（类 A4 竖版）；新建页面、删除页面（至少保留 1 页）、切换页面、`第 x / y 页` 指示、自适应页面缩略图栏（真实小预览，可横向滚动，支持长按菜单删除） |
 | 笔迹库 | 笔记本卡片网格（实时页面预览、页数 / 笔迹数 / 更新时间、「上次编辑」标记）；新建、打开、重命名、删除（带确认；删空后自动补一本空白笔记） |
 | 自动保存 | 每次落笔 / 擦除 / 翻页 / 改页 / 撤销重做 / 重命名后立即写入 `Application Support/MathNote/` 的 JSON；启动时恢复全部笔记本与「上次编辑」标记；写入失败时顶部显示「保存失败，请检查设备存储空间」 |
-| 布局 | 顶栏（返回笔记库、笔记名可点按重命名、撤销、重做、清空）；顶部画笔工具栏；横屏宽窗口使用左侧页面栏，其他窗口使用底部页面条；iPad 常规宽度显示工具中文标签与完整文字按钮，iPhone 紧凑宽度自动折叠为图标 |
+| 布局 | 系统导航栏、搜索及工具栏；顶部画笔、粗细与颜色。页面栏默认收起，在宽窗口从左侧展开，在窄窗口从底部展开。 |
 
 ### 交互速览
 
-- **iPad（常规宽度）**：顶部工具栏显示图标 +「压感笔 / 圆珠笔 / 钢笔 / 荧光笔 / 橡皮 / 防误触」文字标签；右侧为颜色圆点 + 调节按钮，点开为 **popover**（非模态，点外部即关闭）。大屏可直接调色、调粗细。页面栏有「删除本页」「新建页面」。
-- **iPhone（紧凑宽度）**：悬浮工具栏为图标按钮；点调节按钮弹出 **sheet**（半高、可下滑关闭）；页面条右侧为「…」菜单（新建页面 / 删除当前页），并保留缩略图条里的虚线「+」新建瓦片。
+- **iPad（常规宽度）**：点笔切换，重复点按当前笔弹出 **popover**。右上角「更多」管理方格、防误触、专注书写和清空笔迹。iPadOS 26 起工具条使用系统玻璃材质。
+- **紧凑宽度**：工具栏可横向滚动，再点当前笔弹出 **sheet**。页面条右侧为页面管理菜单。
 - **手指书写**：iPad 真机默认关闭（仅 Apple Pencil）；iPhone 与 **Simulator 构建**默认开启（模拟器无法产生 Pencil 触摸），可随时用「防误触」开关切换。开启手指书写后，单指绘制；双指拖动滚动页面（第二指落下的拖动会取消刚起笔的手指笔画）；若手指笔画中途 Apple Pencil 落下，则丢弃手指笔画改由 Pencil 书写。仅 Apple Pencil 模式下单指滚动。
 - **空页提示**：空白页且未在落笔时显示「在纸面上书写」引导，在橡皮或设置面板打开时隐藏。
 
@@ -281,13 +281,13 @@ DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer \
 
    或者直接 `open ios/MathNote.xcodeproj`，在 Xcode 中选择模拟器后 ⌘R。
 
-4. 模拟器没有 Apple Pencil，触摸是 `.direct`：**Simulator 构建默认「允许手指书写」**（`#if targetEnvironment(simulator)`），打开即可用鼠标 / 触控板直接写；工具栏上的「防误触」按钮可切回仅 Pencil 模式（切回后鼠标不能写字但可拖动滚动）。
+4. 模拟器没有 Apple Pencil，触摸是 `.direct`：**Simulator 构建默认「允许手指书写」**（`#if targetEnvironment(simulator)`），打开即可用鼠标 / 触控板直接写；从「更多」打开「仅 Apple Pencil」后鼠标只能滚动。
 
 ### 在 iPad / iPhone 真机上运行
 
 1. `open ios/MathNote.xcodeproj`，选中 `MathNote` target → Signing & Capabilities → 选择 Team（或改 bundle id）。
 2. 用数据线或无线连接已开启开发者模式的 iPad / iPhone，选择设备后 ⌘R。
-3. iPad 真机首次启动默认开启防误触（仅 Apple Pencil 可书写，手指滚动页面）；需要手指书写时点悬浮工具栏的「防误触」按钮，或在设置面板打开「仅 Apple Pencil 书写」开关的反向状态。防误触生效时，Apple Pencil 书写过程中手掌 / 手指不会落笔也不会滚动页面。
+3. iPad 真机首次启动默认开启防误触（仅 Apple Pencil 可书写，手指滚动页面）；需要手指书写时在「更多」里关闭「仅 Apple Pencil」。防误触生效时，Apple Pencil 书写过程中手掌 / 手指不会落笔也不会滚动页面。
 
 ---
 
