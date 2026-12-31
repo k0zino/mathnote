@@ -1,7 +1,6 @@
 import SwiftUI
 
-/// Notebook editor: top bar (library / title / undo / redo / clear), handwriting canvas with a
-/// floating tool palette, and the bottom page bar with live thumbnails.
+/// Keep tools above the page and move thumbnails to the side in wide windows.
 struct EditorView: View {
     @EnvironmentObject private var controller: NotebookController
     @EnvironmentObject private var settings: ToolSettings
@@ -14,6 +13,7 @@ struct EditorView: View {
     @State private var showRename = false
     @State private var renameDraft = ""
     @State private var isDrawing = false
+    @State private var focused = false
 
     private var isRegular: Bool { hSize == .regular }
     private var currentPage: NotePage { notebook.currentPage }
@@ -26,20 +26,32 @@ struct EditorView: View {
             size: settings.currentSize,
             eraserRadius: settings.eraserRadius,
             allowFingerDrawing: settings.allowFingerDrawing,
-            bottomClearance: isRegular ? 82 : 70,
+            bottomClearance: 12,
             sidePadding: isRegular ? 36 : 12
         )
     }
 
     private var showEmptyHint: Bool {
-        currentPage.strokes.isEmpty && !isDrawing && settings.tool != .eraser && !showSettings
+        !focused && currentPage.strokes.isEmpty && !isDrawing && settings.tool != .eraser && !showSettings
     }
 
     var body: some View {
         VStack(spacing: 0) {
             topBar
-            canvasArea
-            PageBar(notebook: notebook, isRegular: isRegular)
+            ToolPalette(showSettings: $showSettings, isRegular: isRegular)
+            GeometryReader { geo in
+                let sidebar = geo.size.width >= 780 && geo.size.width > geo.size.height
+                let layout = sidebar ? AnyLayout(HStackLayout(spacing: 0)) : AnyLayout(VStackLayout(spacing: 0))
+                layout {
+                    if sidebar && !focused {
+                        PageBar(notebook: notebook, isRegular: isRegular, sidebar: true)
+                    }
+                    canvasArea
+                    if !sidebar && !focused {
+                        PageBar(notebook: notebook, isRegular: isRegular)
+                    }
+                }
+            }
         }
         .background(Theme.desk.ignoresSafeArea())
         .alert("清空当前页？", isPresented: $showClearConfirm) {
@@ -110,6 +122,10 @@ struct EditorView: View {
 
             Spacer(minLength: 4)
 
+            BarIconButton(symbol: focused ? "arrow.down.right.and.arrow.up.left" : "arrow.up.left.and.arrow.down.right",
+                          label: focused ? "显示页面" : "专注书写", tint: Theme.accent) {
+                focused.toggle()
+            }
             BarIconButton(symbol: "arrow.uturn.backward", label: "撤销",
                           showsLabel: isRegular, enabled: controller.canUndo, tint: Theme.text) {
                 controller.undo()
@@ -166,12 +182,10 @@ struct EditorView: View {
                 NoticeBanner(text: "保存失败，请检查设备存储空间")
                     .frame(maxWidth: 430)
                     .padding(.horizontal, 14)
-                    .padding(.bottom, (isRegular ? 82 : 70) + 8)
+                    .padding(.bottom, 12)
                     .allowsHitTesting(false)
             }
 
-            ToolPalette(showSettings: $showSettings, isRegular: isRegular)
-                .padding(.bottom, 10)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .animation(.easeInOut(duration: 0.15), value: showEmptyHint)

@@ -7,14 +7,14 @@ enum Theme {
     static let accent = Color(hex: "#3b64dc")
     static let accentSoft = Color(hex: "#3b64dc").opacity(0.11)
     static let surface = Color(hex: "#ffffff")
-    static let surface2 = Color(hex: "#f8f8f5")
-    static let surface3 = Color(hex: "#f0efea")
-    static let desk = Color(hex: "#e9e8e3")
-    static let border = Color(hex: "#e6e4de")
-    static let borderStrong = Color(hex: "#d3d0c8")
-    static let text = Color(hex: "#1b1d21")
-    static let text2 = Color(hex: "#5f646c")
-    static let text3 = Color(hex: "#9096a0")
+    static let surface2 = Color(hex: "#f7f9fd")
+    static let surface3 = Color(hex: "#edf1f8")
+    static let desk = Color(hex: "#e8edf6")
+    static let border = Color(hex: "#e2e7f0")
+    static let borderStrong = Color(hex: "#d4dbe7")
+    static let text = Color(hex: "#18243c")
+    static let text2 = Color(hex: "#52617a")
+    static let text3 = Color(hex: "#687790")
     static let danger = Color(hex: "#d1483b")
     static let dangerSoft = Color(hex: "#fdeceb")
 
@@ -22,10 +22,10 @@ enum Theme {
     static let highlighterAlpha: CGFloat = 0.45
 
     static let uiAccent = UIColor(hex: "#3b64dc") ?? .systemBlue
-    static let uiText = UIColor(hex: "#1b1d21") ?? .label
-    static let uiText2 = UIColor(hex: "#5f646c") ?? .secondaryLabel
-    static let uiBorder = UIColor(hex: "#e6e4de") ?? .separator
-    static let uiDesk = UIColor(hex: "#e9e8e3") ?? .systemGray6
+    static let uiText = UIColor(hex: "#18243c") ?? .label
+    static let uiText2 = UIColor(hex: "#52617a") ?? .secondaryLabel
+    static let uiBorder = UIColor(hex: "#e2e7f0") ?? .separator
+    static let uiDesk = UIColor(hex: "#e8edf6") ?? .systemGray6
 }
 
 /// Subtle press feedback for custom buttons.

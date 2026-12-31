@@ -41,6 +41,6 @@ struct Index {
     }
     .width('100%')
     .height('100%')
-    .backgroundColor('#f6f4ef')
+    .backgroundColor('#e8edf6')
   }
 }

@@ -1,14 +1,25 @@
 import SwiftUI
 
-/// Floating tool palette (bottom-center of the canvas). On regular-width iPad it shows icon +
-/// Chinese label and hosts a modeless settings popover; on iPhone it collapses to icons only
-/// and the popover adapts to a sheet.
+/// Keep common ink changes one tap away on iPad, with detailed controls in a popover.
 struct ToolPalette: View {
     @EnvironmentObject private var settings: ToolSettings
     @Binding var showSettings: Bool
     let isRegular: Bool
 
     var body: some View {
+        ViewThatFits(in: .horizontal) {
+            if isRegular {
+                tools(quickControls: true).fixedSize()
+            }
+            tools(quickControls: false).fixedSize()
+            ScrollView(.horizontal, showsIndicators: false) { tools(quickControls: false) }
+        }
+        .frame(maxWidth: .infinity)
+        .background(Theme.surface)
+        .overlay(alignment: .bottom) { Divider() }
+    }
+
+    private func tools(quickControls: Bool) -> some View {
         HStack(spacing: isRegular ? 4 : 0) {
             ForEach(EditorTool.allCases) { tool in
                 toolButton(tool)
@@ -17,20 +28,36 @@ struct ToolPalette: View {
                 .fill(Theme.border)
                 .frame(width: 1, height: 30)
                 .padding(.horizontal, isRegular ? 6 : 4)
+            if quickControls {
+                if let brush = settings.activeBrush {
+                    ForEach(Array(settings.palette(for: brush).prefix(5)), id: \.self) { hex in
+                        let selected = settings.currentColorHex.lowercased() == hex.lowercased()
+                        Button { settings.setColor(hex) } label: {
+                            Circle().fill(Color(hex: hex)).frame(width: 24, height: 24)
+                                .padding(4)
+                                .overlay(Circle().stroke(selected ? Theme.accent : .clear, lineWidth: 2))
+                                .frame(width: 40, height: 44)
+                                .contentShape(Rectangle())
+                        }
+                        .accessibilityLabel("笔色 \(hex)")
+                        .accessibilityAddTraits(selected ? .isSelected : [])
+                    }
+                    Slider(value: Binding(get: { settings.currentSize }, set: { settings.setSize($0) }),
+                           in: settings.sizeRange(for: brush), step: 0.05)
+                        .frame(width: 120)
+                        .accessibilityLabel("笔画粗细")
+                } else {
+                    Text("橡皮半径").font(.subheadline)
+                    Slider(value: $settings.eraserRadius, in: ToolSettings.eraserRadiusRange, step: 1)
+                        .frame(width: 160)
+                        .accessibilityLabel("橡皮半径")
+                }
+            }
             palmToggleButton
             settingsButton
         }
         .padding(.horizontal, isRegular ? 8 : 6)
         .padding(.vertical, 5)
-        .background(
-            RoundedRectangle(cornerRadius: 20, style: .continuous)
-                .fill(Theme.surface)
-                .shadow(color: Color.black.opacity(0.16), radius: 18, x: 0, y: 6)
-        )
-        .overlay(
-            RoundedRectangle(cornerRadius: 20, style: .continuous)
-                .strokeBorder(Theme.border, lineWidth: 1)
-        )
     }
 
     private func toolButton(_ tool: EditorTool) -> some View {

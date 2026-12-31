@@ -137,6 +137,13 @@ class NotebookController(context: Context) {
         persist()
     }
 
+    fun renameCurrentNotebook(name: String) {
+        val title = name.trim()
+        if (title.isEmpty() || title == currentNotebook.name) return
+        replaceCurrentNotebook(currentNotebook.copy(name = title))
+        persist()
+    }
+
     fun undo(): Boolean {
         val history = history()
         if (history.undo.isEmpty()) return false

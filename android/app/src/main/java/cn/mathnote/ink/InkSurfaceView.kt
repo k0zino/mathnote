@@ -86,7 +86,7 @@ class InkSurfaceView @JvmOverloads constructor(
         style = Paint.Style.STROKE
         strokeWidth = 1f
     }
-    private val inkPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
+    private val renderer = StrokeRenderer()
     private val eraserFillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         color = Color.argb(36, 70, 80, 100)
         style = Paint.Style.FILL
@@ -96,7 +96,16 @@ class InkSurfaceView @JvmOverloads constructor(
         style = Paint.Style.STROKE
         strokeWidth = 2.5f
     }
-    private val path = Path()
+    private var fitWidth = false
+    private var position = 0f
+
+    fun setViewport(wide: Boolean, fraction: Float) {
+        if (fitWidth == wide && position == fraction) return
+        fitWidth = wide
+        position = fraction
+        layoutPage(width, height)
+        invalidate()
+    }
 
     fun loadPage(
         notebookId: String,
@@ -121,23 +130,30 @@ class InkSurfaceView @JvmOverloads constructor(
     fun snapshotStrokes(): List<InkStroke> = strokes.map(::copyInkStroke)
 
     override fun onSizeChanged(width: Int, height: Int, oldWidth: Int, oldHeight: Int) {
+        layoutPage(width, height)
+    }
+
+    private fun layoutPage(width: Int, height: Int) {
         val usableWidth = max(1f, width - 32f)
         val usableHeight = max(1f, height - 32f)
-        pageScale = min(usableWidth / PAGE_WIDTH, usableHeight / PAGE_HEIGHT)
+        pageScale = if (fitWidth) usableWidth / PAGE_WIDTH else min(usableWidth / PAGE_WIDTH, usableHeight / PAGE_HEIGHT)
         pageLeft = (width - PAGE_WIDTH * pageScale) / 2f
-        pageTop = (height - PAGE_HEIGHT * pageScale) / 2f
+        val overflow = PAGE_HEIGHT * pageScale - usableHeight
+        pageTop = if (overflow > 0) 16f - position * overflow else (height - PAGE_HEIGHT * pageScale) / 2f
     }
 
     override fun onDraw(canvas: Canvas) {
         super.onDraw(canvas)
-        canvas.drawColor(Color.rgb(244, 245, 247))
+        canvas.save()
+        canvas.clipRect(0, 0, width, height)
+        canvas.drawColor(Color.rgb(232, 237, 246))
         canvas.save()
         canvas.translate(pageLeft, pageTop)
         canvas.scale(pageScale, pageScale)
         canvas.drawRect(0f, 0f, PAGE_WIDTH, PAGE_HEIGHT, pagePaint)
         canvas.clipRect(0f, 0f, PAGE_WIDTH, PAGE_HEIGHT)
-        for (stroke in strokes) drawStroke(canvas, stroke)
-        current?.let { drawStroke(canvas, it) }
+        for (stroke in strokes) renderer.drawStroke(canvas, stroke)
+        current?.let { renderer.drawStroke(canvas, it) }
         if (activeErase && hasEraseCursor) {
             canvas.drawCircle(eraseX, eraseY, InkEraser.DEFAULT_RADIUS, eraserFillPaint)
             canvas.drawCircle(eraseX, eraseY, InkEraser.DEFAULT_RADIUS, eraserRingPaint)
@@ -145,6 +161,7 @@ class InkSurfaceView @JvmOverloads constructor(
         canvas.restore()
         canvas.drawRect(pageLeft, pageTop, pageLeft + PAGE_WIDTH * pageScale,
             pageTop + PAGE_HEIGHT * pageScale, borderPaint)
+        canvas.restore()
     }
 
     override fun onTouchEvent(event: AndroidMotionEvent): Boolean {
@@ -378,7 +395,14 @@ class InkSurfaceView @JvmOverloads constructor(
         invalidate()
     }
 
-    private fun drawStroke(canvas: Canvas, stroke: InkStroke) {
+}
+
+internal class StrokeRenderer {
+    private val path = Path()
+    private val inkPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
+
+    private fun commandsFor(stroke: InkStroke): FloatArray {
+        stroke.commands?.let { return it }
         val packedPoints = FloatArray(stroke.points.size * 4)
         stroke.points.forEachIndexed { index, point ->
             packedPoints[index * 4] = point.x
@@ -386,10 +410,13 @@ class InkSurfaceView @JvmOverloads constructor(
             packedPoints[index * 4 + 2] = point.pressure
             packedPoints[index * 4 + 3] = point.timestamp
         }
-        val commands = stroke.commands ?: InkNative.nativeRenderStroke(
+        return InkNative.nativeRenderStroke(
             packedPoints, stroke.brush.id, stroke.size,
         ).also { stroke.commands = it }
+    }
 
+    fun drawStroke(canvas: Canvas, stroke: InkStroke) {
+        val commands = commandsFor(stroke)
         inkPaint.color = stroke.color
         inkPaint.alpha = if (stroke.brush == InkBrush.Highlighter) 89 else 255
         path.rewind()

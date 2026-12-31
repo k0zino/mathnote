@@ -12,17 +12,19 @@ export class PageTransform {
 
 const CANVAS_PADDING: number = 4;
 
-export function computePageTransform(width: number, height: number): PageTransform {
+export function computePageTransform(width: number, height: number,
+  fitWidth: boolean = false, position: number = 0): PageTransform {
   const transform = new PageTransform();
   const w = width > 0 ? width : PAGE_WIDTH;
   const h = height > 0 ? height : PAGE_HEIGHT;
   const availW = Math.max(1, w - CANVAS_PADDING * 2);
   const availH = Math.max(1, h - CANVAS_PADDING * 2);
-  transform.scale = Math.min(availW / PAGE_WIDTH, availH / PAGE_HEIGHT);
+  transform.scale = fitWidth ? availW / PAGE_WIDTH : Math.min(availW / PAGE_WIDTH, availH / PAGE_HEIGHT);
   transform.pageW = PAGE_WIDTH * transform.scale;
   transform.pageH = PAGE_HEIGHT * transform.scale;
   transform.offsetX = (w - transform.pageW) / 2;
-  transform.offsetY = (h - transform.pageH) / 2;
+  transform.offsetY = transform.pageH > availH ?
+    CANVAS_PADDING - (transform.pageH - availH) * position : (h - transform.pageH) / 2;
   return transform;
 }
 

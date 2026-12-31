@@ -8,10 +8,16 @@ struct LibraryView: View {
     @State private var renameTarget: NotebookSummary?
     @State private var renameDraft = ""
     @State private var deleteTarget: NotebookSummary?
+    @State private var query = ""
+
+    private var matches: [NotebookSummary] {
+        let term = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        return controller.summaries.filter { term.isEmpty || $0.name.localizedCaseInsensitiveContains(term) }
+    }
 
     private var isRegular: Bool { hSize == .regular }
     private let columns = [
-        GridItem(.adaptive(minimum: 166, maximum: 232), spacing: 16, alignment: .top)
+        GridItem(.adaptive(minimum: 140, maximum: 232), spacing: 12, alignment: .top)
     ]
 
     private var renameAlertBinding: Binding<Bool> {
@@ -33,8 +39,24 @@ struct LibraryView: View {
                     NoticeBanner(text: "保存失败，请检查设备存储空间")
                 }
 
-                LazyVGrid(columns: columns, spacing: 18) {
-                    ForEach(controller.summaries) { summary in
+                Text(query.isEmpty ? "我的笔记 · \(controller.summaries.count)" : "搜索结果 · \(matches.count)")
+                    .font(.headline)
+                    .foregroundStyle(Theme.text)
+                if matches.isEmpty {
+                    VStack(spacing: 12) {
+                        Image(systemName: controller.summaries.isEmpty ? "book.closed" : "magnifyingglass")
+                            .font(.title)
+                        Text(controller.summaries.isEmpty ? "新建第一本笔记，开始书写" : "没有匹配的笔记")
+                        if !query.isEmpty {
+                            Button("清除搜索") { query = "" }
+                        }
+                    }
+                    .foregroundStyle(Theme.text2)
+                    .frame(maxWidth: .infinity, minHeight: 160)
+                    .cardBackground(cornerRadius: 18)
+                }
+                LazyVGrid(columns: columns, spacing: 16) {
+                    ForEach(matches) { summary in
                         NotebookCard(
                             summary: summary,
                             isRegular: isRegular,
@@ -51,7 +73,7 @@ struct LibraryView: View {
             .frame(maxWidth: 1160, alignment: .leading)
             .frame(maxWidth: .infinity)
         }
-        .background(Theme.desk.ignoresSafeArea())
+        .background(Theme.surface2.ignoresSafeArea())
         .alert("重命名笔记", isPresented: renameAlertBinding, presenting: renameTarget) { target in
             TextField("笔记名称", text: $renameDraft)
             Button("取消", role: .cancel) { renameTarget = nil }
@@ -79,35 +101,54 @@ struct LibraryView: View {
     }
 
     private var header: some View {
-        HStack(alignment: .center, spacing: 12) {
-            VStack(alignment: .leading, spacing: 4) {
-                HStack(spacing: 8) {
-                    Image(systemName: "book.closed.fill")
-                        .font(.system(size: isRegular ? 21 : 18, weight: .semibold))
-                        .foregroundStyle(Theme.accent)
-                    Text("笔记库")
-                        .font(.system(size: isRegular ? 28 : 24, weight: .bold))
-                        .foregroundStyle(Theme.text)
-                }
-                Text("MathNote · 手写数学笔记，自动保存到本机")
-                    .font(.system(size: isRegular ? 13 : 12))
-                    .foregroundStyle(Theme.text2)
+        VStack(alignment: .leading, spacing: 16) {
+            HStack(spacing: 10) {
+                Image("BrandMark").resizable().frame(width: 36, height: 36)
+                    .accessibilityHidden(true)
+                Text("MathNote").font(.title2.bold()).foregroundStyle(Theme.text)
+                Spacer()
+                Text("笔记库").font(.headline).foregroundStyle(Theme.text2)
             }
-            Spacer(minLength: 8)
+            HStack(spacing: 10) {
+                Image(systemName: "magnifyingglass").foregroundStyle(Theme.text2)
+                TextField("搜索笔记", text: $query)
+                    .submitLabel(.search)
+                if !query.isEmpty {
+                    Button { query = "" } label: {
+                        Image(systemName: "xmark.circle.fill").frame(width: 40, height: 44)
+                    }
+                    .foregroundStyle(Theme.text2)
+                    .accessibilityLabel("清除搜索")
+                }
+            }
+            .padding(.horizontal, 14)
+            .frame(minHeight: 48)
+            .cardBackground(cornerRadius: 14)
             Button {
                 controller.createNotebook()
             } label: {
-                HStack(spacing: 6) {
-                    Image(systemName: "plus").font(.system(size: 14, weight: .bold))
-                    Text("新建").font(.system(size: 15, weight: .semibold))
+                VStack(alignment: .leading, spacing: 8) {
+                    Text("新建笔记").font(.title3.bold()).foregroundStyle(Theme.text)
+                    Text("空白竖版 · A4").font(.subheadline).foregroundStyle(Theme.text2)
+                    Image(systemName: "plus").font(.headline)
+                        .foregroundStyle(Theme.accent)
+                        .frame(width: 32, height: 32)
+                        .background(Circle().fill(.white))
                 }
-                .foregroundStyle(.white)
-                .padding(.horizontal, 16)
-                .frame(height: 40)
-                .background(Capsule().fill(Theme.accent))
-                .shadow(color: Theme.accent.opacity(0.28), radius: 8, x: 0, y: 4)
+                .padding(20)
+                .frame(maxWidth: .infinity, minHeight: isRegular ? 156 : 132, alignment: .leading)
+                .background(alignment: .bottomTrailing) {
+                    GeometryReader { geo in
+                        Image("NotePaper").resizable().scaledToFit()
+                            .frame(width: min(geo.size.width * 0.56, 212))
+                            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomTrailing)
+                    }
+                }
+                .background(LinearGradient(colors: [Color(hex: "#ebf2ff"), Color(hex: "#d6e5ff")],
+                                           startPoint: .topLeading, endPoint: .bottomTrailing))
+                .clipShape(RoundedRectangle(cornerRadius: 20, style: .continuous))
             }
-            .buttonStyle(PressableButtonStyle(scale: 0.95))
+            .buttonStyle(PressableButtonStyle(scale: 0.98))
             .accessibilityLabel("新建笔记")
         }
         .padding(.top, isRegular ? 8 : 6)
@@ -190,7 +231,7 @@ private struct NotebookCard: View {
                     Image(systemName: "ellipsis")
                         .font(.system(size: 13, weight: .semibold))
                         .foregroundStyle(Theme.text2)
-                        .frame(width: 28, height: 28)
+                        .frame(width: 40, height: 40)
                         .background(Circle().fill(Theme.surface2))
                         .contentShape(Circle())
                 }

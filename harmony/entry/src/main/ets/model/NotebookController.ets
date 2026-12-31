@@ -219,6 +219,21 @@ export class NotebookController {
     return notebook;
   }
 
+  renameNotebook(id: string, name: string): void {
+    const title = name.trim();
+    if (!title) {
+      return;
+    }
+    for (const book of this.library.notebooks) {
+      if (book.id === id && book.name !== title) {
+        book.name = title;
+        book.updatedAt = Date.now();
+        this.persist();
+        break;
+      }
+    }
+  }
+
   openNotebook(id: string): boolean {
     let found = false;
     for (let i = 0; i < this.library.notebooks.length; i++) {

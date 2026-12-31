@@ -1,13 +1,15 @@
 import SwiftUI
 
-/// Bottom page bar: page indicator, scrollable live thumbnails, add/delete page controls.
+/// Side rail in wide windows, bottom strip in portrait and split view.
 /// The page bar renders real miniature previews of each page (shared core geometry).
 struct PageBar: View {
     @EnvironmentObject private var controller: NotebookController
     let notebook: Notebook
     let isRegular: Bool
+    var sidebar = false
+    @State private var deleting: NotePage?
 
-    private var thumbHeight: CGFloat { isRegular ? 58 : 44 }
+    private var thumbHeight: CGFloat { sidebar ? 142 : (isRegular ? 58 : 44) }
     private var thumbWidth: CGFloat {
         (thumbHeight * CGFloat(PageMetrics.width / PageMetrics.height)).rounded()
     }
@@ -16,7 +18,8 @@ struct PageBar: View {
         let pages = notebook.pages
         let currentIndex = notebook.currentPageIndex
 
-        HStack(spacing: isRegular ? 14 : 8) {
+        let layout = sidebar ? AnyLayout(VStackLayout(spacing: 12)) : AnyLayout(HStackLayout(spacing: isRegular ? 14 : 8))
+        layout {
             VStack(alignment: .leading, spacing: 2) {
                 Text("页面")
                     .font(.system(size: 10, weight: .semibold))
@@ -32,19 +35,15 @@ struct PageBar: View {
             .fixedSize(horizontal: true, vertical: false)
 
             ScrollViewReader { proxy in
-                ScrollView(.horizontal, showsIndicators: false) {
-                    HStack(spacing: isRegular ? 8 : 6) {
-                        ForEach(Array(pages.enumerated()), id: \.element.id) { index, page in
-                            thumbnail(page: page,
-                                      index: index,
-                                      isCurrent: page.id == notebook.currentPageId,
-                                      canDelete: pages.count > 1)
-                                .id(page.id)
-                        }
-                        addTile
+                ScrollView(sidebar ? .vertical : .horizontal, showsIndicators: false) {
+                    if sidebar {
+                        LazyVStack(spacing: 12) { thumbnails }
+                            .padding(.vertical, 6)
+                    } else {
+                        LazyHStack(spacing: isRegular ? 8 : 6) { thumbnails; addTile }
+                            .padding(.vertical, 5)
+                            .padding(.horizontal, 2)
                     }
-                    .padding(.vertical, 5)
-                    .padding(.horizontal, 2)
                 }
                 .onChange(of: notebook.currentPageId) { _, newValue in
                     // Let the strip lay out a freshly added page before scrolling to it.
@@ -73,7 +72,7 @@ struct PageBar: View {
                         Label("新建页面", systemImage: "plus")
                     }
                     Button(role: .destructive) {
-                        controller.deleteCurrentPage()
+                        deleting = notebook.currentPage
                     } label: {
                         Label("删除当前页", systemImage: "trash")
                     }
@@ -90,12 +89,26 @@ struct PageBar: View {
                 .accessibilityLabel("页面操作")
             }
         }
-        .padding(.horizontal, isRegular ? 18 : 12)
-        .frame(height: isRegular ? 96 : 70)
-        .frame(maxWidth: .infinity)
+        .padding(.horizontal, sidebar ? 10 : (isRegular ? 18 : 12))
+        .padding(.vertical, sidebar ? 14 : 0)
+        .frame(width: sidebar ? 148 : nil, height: sidebar ? nil : (isRegular ? 96 : 70))
+        .frame(maxWidth: sidebar ? nil : .infinity, maxHeight: sidebar ? .infinity : nil)
         .background(Theme.surface.ignoresSafeArea(edges: .bottom))
-        .overlay(alignment: .top) {
-            Rectangle().fill(Theme.border).frame(height: 1)
+        .overlay(alignment: sidebar ? .trailing : .top) {
+            Rectangle().fill(Theme.border).frame(width: sidebar ? 1 : nil, height: sidebar ? nil : 1)
+        }
+        .alert("删除这一页？", isPresented: Binding(get: { deleting != nil },
+            set: { if !$0 { deleting = nil } }), presenting: deleting) { page in
+            Button("取消", role: .cancel) {}
+            Button("删除", role: .destructive) { controller.deletePage(page.id) }
+        }
+    }
+
+    @ViewBuilder private var thumbnails: some View {
+        ForEach(Array(notebook.pages.enumerated()), id: \.element.id) { index, page in
+            thumbnail(page: page, index: index, isCurrent: page.id == notebook.currentPageId,
+                      canDelete: notebook.pages.count > 1)
+                .id(page.id)
         }
     }
 
@@ -113,14 +126,14 @@ struct PageBar: View {
                             .strokeBorder(isCurrent ? Theme.accent : Theme.borderStrong.opacity(0.85),
                                           lineWidth: isCurrent ? 2 : 1)
                     )
-                if isCurrent {
+                if isCurrent || sidebar {
                     Text("\(index + 1)")
                         .font(.system(size: 9, weight: .bold))
                         .foregroundStyle(.white)
                         .monospacedDigit()
                         .padding(.horizontal, 4)
                         .padding(.vertical, 1)
-                        .background(Capsule().fill(Theme.accent))
+                        .background(Capsule().fill(isCurrent ? Theme.accent : Theme.text3))
                         .offset(x: 3, y: 3)
                 }
             }
@@ -133,7 +146,7 @@ struct PageBar: View {
         .buttonStyle(PressableButtonStyle(scale: 0.95))
         .contextMenu {
             Button(role: .destructive) {
-                controller.deletePage(page.id)
+                deleting = page
             } label: {
                 Label("删除页面", systemImage: "trash")
             }
@@ -167,7 +180,7 @@ struct PageBar: View {
     private func deleteButton(pagesCount: Int) -> some View {
         let enabled = pagesCount > 1
         return Button {
-            controller.deleteCurrentPage()
+            deleting = notebook.currentPage
         } label: {
             Label("删除本页", systemImage: "trash")
                 .font(.system(size: 13, weight: .semibold))

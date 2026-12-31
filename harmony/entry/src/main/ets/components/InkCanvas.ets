@@ -37,6 +37,8 @@ export struct InkCanvas {
   @Prop color: string = '#1f2328';
   @Prop strokeSize: number = 1;
   @Prop stylusOnly: boolean = false;
+  @Prop @Watch('onViewportChanged') fitWidth: boolean = false;
+  @Prop @Watch('onViewportChanged') scrollFraction: number = 0;
 
   onStrokeCommitted: (stroke: InkStroke) => void = (stroke: InkStroke) => {};
   onEraseStrokes: (ids: string[]) => void = (ids: string[]) => {};
@@ -64,6 +66,11 @@ export struct InkCanvas {
   private erasedIds: string[] = [];
 
   // ---- @Watch / redraw scheduling ----
+
+  onViewportChanged(): void {
+    this.cancelActive(false);
+    this.scheduleRedraw();
+  }
 
   onPageKeyChanged(): void {
     // Committed stroke objects are immutable, but a page switch drops the cache so
@@ -106,7 +113,7 @@ export struct InkCanvas {
   private currentTransform(): PageTransform {
     const w = this.committedCtx.width > 0 ? this.committedCtx.width : this.liveCtx.width;
     const h = this.committedCtx.height > 0 ? this.committedCtx.height : this.liveCtx.height;
-    return computePageTransform(w, h);
+    return computePageTransform(w, h, this.fitWidth, this.scrollFraction);
   }
 
   private commandsFor(stroke: InkStroke): number[] {
@@ -129,14 +136,14 @@ export struct InkCanvas {
     if (width <= 0 || height <= 0) {
       return;
     }
-    const transform = computePageTransform(width, height);
+    const transform = computePageTransform(width, height, this.fitWidth, this.scrollFraction);
     ctx.clearRect(0, 0, width, height);
 
     // Paper sheet.
     ctx.save();
     ctx.fillStyle = '#ffffff';
     ctx.fillRect(transform.offsetX, transform.offsetY, transform.pageW, transform.pageH);
-    ctx.strokeStyle = '#d6d0c2';
+    ctx.strokeStyle = '#d4dbe7';
     ctx.lineWidth = 1;
     ctx.strokeRect(transform.offsetX + 0.5, transform.offsetY + 0.5,
       transform.pageW - 1, transform.pageH - 1);
@@ -162,7 +169,7 @@ export struct InkCanvas {
       return;
     }
     const ctx = this.liveCtx;
-    const transform = computePageTransform(ctx.width, ctx.height);
+    const transform = computePageTransform(ctx.width, ctx.height, this.fitWidth, this.scrollFraction);
     ctx.clearRect(0, 0, ctx.width, ctx.height);
     if (this.livePoints.length < 4) {
       return;
@@ -181,7 +188,7 @@ export struct InkCanvas {
       return;
     }
     const ctx = this.liveCtx;
-    const transform = computePageTransform(ctx.width, ctx.height);
+    const transform = computePageTransform(ctx.width, ctx.height, this.fitWidth, this.scrollFraction);
     ctx.clearRect(0, 0, ctx.width, ctx.height);
     const cx = transform.offsetX + pageX * transform.scale;
     const cy = transform.offsetY + pageY * transform.scale;
@@ -530,7 +537,7 @@ export struct InkCanvas {
     }
     .width('100%')
     .height('100%')
-    .backgroundColor('#e8e4da')
+    .backgroundColor('#e8edf6')
     .onAreaChange(() => {
       this.scheduleRedraw();
     })
