@@ -6,6 +6,19 @@ enum PageMetrics {
     static let height: Double = 1160
 }
 
+enum Paper: String, Codable, CaseIterable, Identifiable {
+    case plain, grid, creamGrid
+    var id: String { rawValue }
+
+    var label: String {
+        switch self {
+        case .plain: return "白纸"
+        case .grid: return "白色方格"
+        case .creamGrid: return "淡黄方格"
+        }
+    }
+}
+
 /// Brushes supported by the shared C++ core. Raw values MUST match `mathnote::ink::Brush`.
 enum InkBrush: Int, Codable, CaseIterable, Identifiable, Hashable {
     case pen = 0
@@ -192,21 +205,31 @@ extension InkStroke {
     }
 }
 
+/// Immutable reference into the local PDF. Page numbers in the source never
+/// change when the user adds, deletes or undoes notebook pages.
+struct PDFSource: Codable, Equatable {
+    let document: UUID
+    let index: Int
+}
+
 /// One page of the notebook with its own stroke list.
 struct NotePage: Codable, Identifiable, Equatable {
     var id: String
     var width: Double
     var height: Double
     var strokes: [InkStroke]
+    var pdf: PDFSource?
 
     init(id: String = UUID().uuidString,
          width: Double = PageMetrics.width,
          height: Double = PageMetrics.height,
-         strokes: [InkStroke] = []) {
+         strokes: [InkStroke] = [],
+         pdf: PDFSource? = nil) {
         self.id = id
         self.width = width
         self.height = height
         self.strokes = strokes
+        self.pdf = pdf
     }
 
     static func blank() -> NotePage {
@@ -220,6 +243,7 @@ extension NotePage {
         case width
         case height
         case strokes
+        case pdf
     }
 
     init(from decoder: Decoder) throws {
@@ -231,6 +255,7 @@ extension NotePage {
         let decodedHeight = try container.decodeIfPresent(Double.self, forKey: .height) ?? PageMetrics.height
         width = (decodedWidth.isFinite && decodedWidth > 0) ? decodedWidth : PageMetrics.width
         height = (decodedHeight.isFinite && decodedHeight > 0) ? decodedHeight : PageMetrics.height
+        pdf = try? container.decode(PDFSource.self, forKey: .pdf)
 
         let decodedStrokes = try container.decodeIfPresent([FailableDecodable<InkStroke>].self, forKey: .strokes) ?? []
         // Drop empty strokes; keep valid ones. Duplicate ids (e.g. hand-merged JSON) get fresh
@@ -255,6 +280,7 @@ struct Notebook: Codable, Identifiable, Equatable {
     var createdAt: Double
     var updatedAt: Double
     var pages: [NotePage]
+    var paper: Paper = .plain
 
     init(id: String = UUID().uuidString,
          name: String,
@@ -309,6 +335,7 @@ extension Notebook {
         case createdAt
         case updatedAt
         case pages
+        case paper
     }
 
     init(from decoder: Decoder) throws {
@@ -324,6 +351,10 @@ extension Notebook {
         let decodedUpdated = try container.decodeIfPresent(Double.self, forKey: .updatedAt) ?? decodedCreated
         createdAt = decodedCreated.isFinite ? decodedCreated : now
         updatedAt = decodedUpdated.isFinite ? decodedUpdated : createdAt
+        // Older notebooks used one app-wide preference. Never discard a notebook
+        // because its paper was added by a newer version.
+        paper = (try? container.decode(Paper.self, forKey: .paper))
+            ?? (UserDefaults.standard.bool(forKey: "mathnote.grid") ? .grid : .plain)
 
         var decodedPages = (try container.decodeIfPresent([FailableDecodable<NotePage>].self, forKey: .pages) ?? [])
             .compactMap(\.value)
@@ -354,5 +385,6 @@ struct NotebookSummary: Identifiable, Equatable {
     let createdAt: Double
     let updatedAt: Double
     let previewPage: NotePage
+    let paper: Paper
     let isLastOpened: Bool
 }

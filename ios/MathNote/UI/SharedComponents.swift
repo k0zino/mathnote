@@ -9,7 +9,7 @@ struct NoticeBanner: View {
             Image(systemName: "exclamationmark.triangle.fill")
                 .font(.system(size: 12, weight: .semibold))
             Text(text)
-                .font(.system(size: 12, weight: .semibold))
+                .font(.adwaita(.caption).weight(.semibold))
             Spacer(minLength: 0)
         }
         .foregroundStyle(Theme.danger)
@@ -42,7 +42,7 @@ struct BarIconButton: View {
                     .font(.system(size: 15, weight: .semibold))
                 if showsLabel {
                     Text(label)
-                        .font(.system(size: 13, weight: .semibold))
+                        .font(.adwaita(.footnote).weight(.semibold))
                 }
             }
             .foregroundStyle(enabled ? tint : Theme.text3.opacity(0.45))

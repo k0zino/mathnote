@@ -1,4 +1,5 @@
 import SwiftUI
+import UniformTypeIdentifiers
 
 /// Home screen: all saved notebooks as paper-like cards with live page previews.
 struct LibraryView: View {
@@ -9,6 +10,9 @@ struct LibraryView: View {
     @State private var renameDraft = ""
     @State private var deleteTarget: NotebookSummary?
     @State private var query = ""
+    @State private var choosingPDF = false
+    @State private var importingPDF = false
+    @State private var importError: String?
 
     private var matches: [NotebookSummary] {
         let term = query.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -16,9 +20,9 @@ struct LibraryView: View {
     }
 
     private var isRegular: Bool { hSize == .regular }
-    private let columns = [
-        GridItem(.adaptive(minimum: 158, maximum: 244), spacing: 18, alignment: .top)
-    ]
+    private var columns: [GridItem] {
+        [GridItem(.adaptive(minimum: isRegular ? 190 : 158, maximum: 244), spacing: 18, alignment: .top)]
+    }
 
     private var renameAlertBinding: Binding<Bool> {
         Binding(get: { renameTarget != nil },
@@ -52,8 +56,8 @@ struct LibraryView: View {
                                 }
                                 .aspectRatio(0.82, contentMode: .fit)
                                 Label("新建笔记", systemImage: "plus")
-                                    .font(.headline).foregroundStyle(Theme.accent)
-                                Text("空白竖版 · A4").font(.caption).foregroundStyle(Theme.text2)
+                                    .font(.adwaita(.headline)).foregroundStyle(Theme.accent)
+                                Text("空白竖版 · A4").font(.adwaita(.caption)).foregroundStyle(Theme.text2)
                             }
                             .padding(10)
                             .cardBackground(cornerRadius: 16)
@@ -82,11 +86,39 @@ struct LibraryView: View {
         .searchable(text: $query, prompt: "搜索笔记")
         .toolbar {
             ToolbarItem(placement: .topBarTrailing) {
+                Button {
+                    choosingPDF = true
+                } label: {
+                    HStack(spacing: 6) {
+                        Image(systemName: "doc.badge.arrow.up")
+                        Text("导入 PDF").font(.adwaita(.subheadline).weight(.medium))
+                    }
+                }
+                .accessibilityLabel("导入 PDF")
+                .disabled(importingPDF)
+            }
+            ToolbarItem(placement: .topBarTrailing) {
                 Button("新建笔记", systemImage: "square.and.pencil") {
                     controller.createNotebook()
                 }
             }
         }
+        .fileImporter(isPresented: $choosingPDF, allowedContentTypes: [.pdf]) { result in
+            do { importPDF(try result.get()) }
+            catch { importError = "无法打开所选文件，请检查访问权限。" }
+        }
+        .overlay {
+            if importingPDF {
+                ZStack {
+                    Color.black.opacity(0.04).ignoresSafeArea()
+                    ProgressView("正在导入 PDF…").padding(24).background(.regularMaterial, in: .rect(cornerRadius: 18))
+                }
+            }
+        }
+        .alert("导入失败", isPresented: Binding(get: { importError != nil },
+            set: { if !$0 { importError = nil } })) {
+            Button("好", role: .cancel) {}
+        } message: { Text(importError ?? "") }
         .alert("重命名笔记", isPresented: renameAlertBinding, presenting: renameTarget) { target in
             TextField("笔记名称", text: $renameDraft)
             Button("取消", role: .cancel) { renameTarget = nil }
@@ -113,6 +145,24 @@ struct LibraryView: View {
         renameTarget = summary
     }
 
+    private func importPDF(_ url: URL) {
+        importingPDF = true
+        Task {
+            defer { importingPDF = false }
+            do {
+                let notebook = try await Task.detached(priority: .userInitiated) {
+                    try PDFPaper.prepare(url)
+                }.value
+                do { try controller.addImportedNotebook(notebook) }
+                catch {
+                    try? NotebookStore().deleteNotebook(id: notebook.id)
+                    throw error
+                }
+            } catch {
+                importError = (error as? PDFImportError)?.errorDescription ?? "请检查文件权限与设备剩余空间。"
+            }
+        }
+    }
 }
 
 private struct NotebookCard: View {
@@ -128,7 +178,7 @@ private struct NotebookCard: View {
                 ZStack {
                     RoundedRectangle(cornerRadius: 10, style: .continuous)
                         .fill(Theme.surface2)
-                    InkThumbnailView(page: summary.previewPage)
+                    InkThumbnailView(page: summary.previewPage, paper: summary.paper)
                         .aspectRatio(CGFloat(summary.previewPage.width / max(1, summary.previewPage.height)),
                                      contentMode: .fit)
                         .clipShape(RoundedRectangle(cornerRadius: 4, style: .continuous))
@@ -140,17 +190,6 @@ private struct NotebookCard: View {
                         .padding(isRegular ? 14 : 10)
                 }
                 .aspectRatio(0.82, contentMode: .fit)
-                .overlay(alignment: .topLeading) {
-                    if summary.isLastOpened {
-                        Text("上次编辑")
-                            .font(.system(size: 10, weight: .semibold))
-                            .foregroundStyle(Theme.accent)
-                            .padding(.horizontal, 7)
-                            .padding(.vertical, 3)
-                            .background(Capsule().fill(Theme.accent.opacity(0.13)))
-                            .padding(8)
-                    }
-                }
                 .contentShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
             }
             .buttonStyle(PressableButtonStyle(scale: 0.98))
@@ -160,15 +199,15 @@ private struct NotebookCard: View {
                 Button(action: onOpen) {
                     VStack(alignment: .leading, spacing: 3) {
                         Text(summary.name)
-                            .font(.system(size: 15, weight: .semibold))
+                            .font(.adwaita(.subheadline).weight(.semibold))
                             .foregroundStyle(Theme.text)
-                            .lineLimit(1)
-                        Text("\(summary.pageCount) 页 · \(summary.strokeCount) 笔迹")
-                            .font(.system(size: 12))
+                            .lineLimit(2)
+                        Text((summary.previewPage.pdf == nil ? "" : "PDF · ") + "\(summary.pageCount) 页 · \(summary.strokeCount) 笔迹")
+                            .font(.adwaita(.caption))
                             .foregroundStyle(Theme.text2)
-                        Text("更新于 " + DateText.updated(summary.updatedAt))
-                            .font(.system(size: 11))
-                            .foregroundStyle(Theme.text3)
+                        Text((summary.isLastOpened ? "上次编辑 " : "更新于 ") + DateText.updated(summary.updatedAt))
+                            .font(.adwaita(.caption2))
+                            .foregroundStyle(summary.isLastOpened ? Theme.accent : Theme.text3)
                     }
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .contentShape(Rectangle())
@@ -193,7 +232,7 @@ private struct NotebookCard: View {
                         .foregroundStyle(Theme.text2)
                         .frame(width: 40, height: 40)
                         .background(Circle().fill(Theme.surface2))
-                        .contentShape(Circle())
+                        .frame(width: 44, height: 44).contentShape(Rectangle())
                 }
                 .accessibilityLabel("更多操作")
             }

@@ -3,6 +3,12 @@ import { PAGE_HEIGHT, PAGE_WIDTH } from './ink/engine'
 
 export type Orientation = 'portrait' | 'landscape'
 export type PaperMode = Orientation | 'infinite'
+export type Paper = 'plain' | 'grid' | 'creamGrid' | 'dots'
+
+export function readPaper(value: unknown, mode: PaperMode): Paper {
+  if (value === 'plain' || value === 'grid' || value === 'creamGrid' || value === 'dots') return value
+  return mode === 'infinite' ? 'dots' : 'plain'
+}
 
 export const PAGE_SIZES: Record<Orientation, { width: number; height: number }> = {
   portrait: { width: PAGE_WIDTH, height: PAGE_HEIGHT },

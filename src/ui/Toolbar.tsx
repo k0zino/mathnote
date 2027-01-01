@@ -35,6 +35,7 @@ const TOOLS: { id: Tool; title: string; icon: typeof Pen }[] = [
 
 interface ToolbarProps {
   tool: Tool
+  forSide: boolean
   onToolChange: (tool: Tool) => void
   styles: Record<StrokeTool, ToolStyle>
   onStyleChange: (tool: StrokeTool, patch: Partial<ToolStyle>) => void
@@ -46,6 +47,8 @@ interface ToolbarProps {
   onPenOnlyChange: (enabled: boolean) => void
   onUndo: () => void
   onRedo: () => void
+  canUndo: boolean
+  canRedo: boolean
 }
 
 interface StylePopoverProps {
@@ -313,10 +316,10 @@ function EraserPopover({
           checked={penOnly}
           onChange={(event) => onPenOnlyChange(event.target.checked)}
         />
-        <span>仅数位笔书写（忽略鼠标 / 手指）</span>
+        <span>仅数位笔书写（手指仍可滚动、圈选）</span>
       </label>
       <p className="popover-hint">
-        数位板 / 数位屏通过 Pointer Events 传入压感与橡皮端；开启后只响应手写笔，防止手掌或鼠标误触。
+        开启后，单指上下滚动，双指缩放和移动纸张。手写笔可以书写和圈选。
       </p>
     </div>
   )
@@ -353,6 +356,7 @@ export function Toolbar(props: ToolbarProps) {
 
   const handleToolClick = (id: Tool) => {
     if (props.tool === id) {
+      if (!hasPopover(id)) props.onToolChange(id)
       setOpen(hasPopover(id) && open !== id ? id : null)
     } else {
       props.onToolChange(id)
@@ -375,7 +379,15 @@ export function Toolbar(props: ToolbarProps) {
               aria-expanded={open === id}
               onClick={() => handleToolClick(id)}
             >
-              {hasPopover(id) ? <img draggable={false} src={`./nib_${id}.png`} alt="" /> : <Icon size={19} />}
+              {hasPopover(id) ? (
+                <span className="nib-art" aria-hidden="true">
+                  <img draggable={false} src={`./nib_${id}.png`} alt="" />
+                  {isWritingTool(id) && <span style={{
+                    backgroundColor: props.styles[id].color,
+                    maskImage: `url(./nib_${id}_ink.png)`,
+                  }} />}
+                </span>
+              ) : <Icon size={19} />}
             </button>
 
             {open === id && isWritingTool(id) && (
@@ -402,28 +414,43 @@ export function Toolbar(props: ToolbarProps) {
         )
       })}
 
-      {brush && <div className="ink-shortcuts">
+      <div className="ink-shortcuts">
         <span className="tb-divider" />
-        {[0.6, 1, 1.8].map((value, i) => (
-          <button key={value} className="quick-width" title={['细笔', '中笔', '粗笔'][i]}
-            aria-pressed={props.styles[brush].size === value}
-            onClick={() => { props.onStyleChange(brush, {size: value}); setOpen(null) }}>
-            <i style={{width: 5 + i * 4}} />
-          </button>
-        ))}
-        <span className="tb-divider" />
-        {(brush === 'highlighter' ? HIGHLIGHTER_COLORS : PEN_COLORS).map(color => (
-          <button key={color} className="quick-color" title={`笔色 ${color}`}
-            style={{color}} aria-pressed={props.styles[brush].color === color}
-            onClick={() => { props.onStyleChange(brush, {color}); setOpen(null) }}><i /></button>
-        ))}
-      </div>}
+        {brush ? (
+          <>
+            {[0.6, 1, 1.8].map((value, i) => (
+              <button key={value} className="quick-width" title={['细笔', '中笔', '粗笔'][i]}
+                aria-pressed={props.styles[brush].size === value}
+                onClick={() => { props.onStyleChange(brush, {size: value}); setOpen(null) }}>
+                <i style={{height: value * 3}} />
+              </button>
+            ))}
+            <span className="tb-divider" />
+            {(brush === 'highlighter' ? HIGHLIGHTER_COLORS : PEN_COLORS).map(color => (
+              <button key={color} className="quick-color" title={`笔色 ${color}`}
+                style={{color}} aria-pressed={props.styles[brush].color === color}
+                onClick={() => { props.onStyleChange(brush, {color}); setOpen(null) }}><i /></button>
+            ))}
+          </>
+        ) : props.tool === 'eraser' ? (
+          <label className="quick-eraser">
+            擦除半径
+            <input type="range" min={4} max={40} step={1} value={props.eraserRadius}
+              onChange={event => props.onEraserRadiusChange(Number(event.target.value))} />
+            <output>{props.eraserRadius} px</output>
+          </label>
+        ) : (
+          <span className="selection-hint">
+            {props.tool === 'lasso' ? '沿轮廓圈选或沿对角线拖动' : '拖动框选'}，添加到{props.forSide ? '旁聊' : '主对话'}
+          </span>
+        )}
+      </div>
       <span className="tb-divider" />
 
-      <button className="tool-btn" title="撤销 (Ctrl+Z)" onClick={props.onUndo}>
+      <button className="tool-btn" title="撤销 (Ctrl+Z)" disabled={!props.canUndo} onClick={props.onUndo}>
         <Undo2 size={17} />
       </button>
-      <button className="tool-btn" title="重做 (Ctrl+Shift+Z)" onClick={props.onRedo}>
+      <button className="tool-btn" title="重做 (Ctrl+Shift+Z)" disabled={!props.canRedo} onClick={props.onRedo}>
         <Redo2 size={17} />
       </button>
     </div>

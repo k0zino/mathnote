@@ -1,5 +1,5 @@
 // Handwriting canvas: two stacked ArkUI canvases.
-// - committedCtx: white paper + all committed strokes (commands cached per stroke,
+// - committedCtx: paper + all committed strokes (commands cached per stroke,
 //   produced by the shared C++ core through libink.so).
 // - liveCtx: the in-progress stroke (or the eraser ring). It is cleared and
 //   redrawn on every input frame, so committed strokes are never recomputed while
@@ -8,12 +8,15 @@
 // finger/stylus arbitration) lives in ink/Stylus.ets and handleXxx() below.
 
 import { util } from '@kit.ArkTS';
-import { InkStroke, ToolKind, brushForTool } from '../model/Types';
+import { AnimatorResult } from '@kit.ArkUI';
+import { InkStroke, NotePage, Paper, PAGE_WIDTH, ToolKind, brushForTool } from '../model/Types';
+import { PdfPageLayer, PdfRegion } from '../model/PdfPaper';
+import { QuestionClip, QuestionSource, captureSelection, traceSelection } from '../ink/QuestionSelection';
 import { renderStrokeCommands } from '../ink/InkNative';
 import { drawInkCommands, alphaForBrush } from '../ink/InkRenderer';
 import {
   PageTransform,
-  computePageTransform,
+  PaperViewport,
   viewXToPage,
   viewYToPage,
   eraserRadiusForSize,
@@ -30,19 +33,32 @@ import {
 
 @Component
 export struct InkCanvas {
-  @Prop @Watch('onPageKeyChanged') pageKey: string = '';
-  @Prop @Watch('onStrokesChanged') strokes: InkStroke[] = [];
-  @Prop @Watch('onRenderVersionChanged') renderVersion: number = 0;
+  @Prop documentId: string = '';
+  // Read through the controller instead of deep-copying every page and pen
+  // sample into an @Prop for each edit. Thumbnails provide a single sheet.
+  readPages: () => NotePage[] = () => [];
+  @Prop @Watch('queueSync') renderVersion: number = 0;
+  @Prop @Watch('queueSync') jumpRequest: number = 0;
   @Prop tool: number = ToolKind.Pen;
   @Prop color: string = '#1f2328';
   @Prop strokeSize: number = 1;
-  @Prop stylusOnly: boolean = false;
-  @Prop @Watch('onViewportChanged') paperGrid: boolean = false;
-  @Prop @Watch('onViewportChanged') fitWidth: boolean = false;
-  @Prop @Watch('onViewportChanged') scrollFraction: number = 0;
-
-  onStrokeCommitted: (stroke: InkStroke) => void = (stroke: InkStroke) => {};
-  onEraseStrokes: (ids: string[]) => void = (ids: string[]) => {};
+  @Prop @Watch('cancelInput') stylusOnly: boolean = false;
+  @Prop @Watch('cancelInput') selecting: boolean = false;
+  onSelection: (clip?: QuestionClip) => void = () => {};
+  @Prop @Watch('scheduleRedraw') paper: Paper = Paper.Plain;
+  @Prop fitWidth: boolean = false;
+  @Prop @Watch('resetView') fitRequest: number = 0;
+  @Prop @Watch('adjustZoom') zoomSteps: number = 0;
+  @Prop revealSource: QuestionSource = new QuestionSource('', '', 0, 0);
+  @Prop @Watch('queueReveal') revealRequest: number = 0;
+  private pendingReveal: boolean = false;
+  onZoom: (percent: number) => void = () => {};
+  @Prop interactive: boolean = false;
+  @Prop pageIndex: number = 0;
+  onRead: (index: number, settled: boolean) => void = () => {};
+  onAppend: () => void = () => {};
+  onStrokeCommitted: (page: string, stroke: InkStroke) => void = () => {};
+  onEraseStrokes: (page: string, ids: string[]) => void = () => {};
   onInputHint: (hint: string) => void = (hint: string) => {};
 
   private committedCtx: CanvasRenderingContext2D =
@@ -51,8 +67,25 @@ export struct InkCanvas {
     new CanvasRenderingContext2D(new RenderingContextSettings(true));
   private committedReady: boolean = false;
   private liveReady: boolean = false;
-  private commandCache: Map<string, number[]> = new Map();
+  private commandCache: Map<number, Map<string, number[]>> = new Map();
   private redrawPending: boolean = false;
+  private pdfs: Map<number, PdfPageLayer> = new Map();
+  private sheets: NotePage[] = [];
+  private editIndex: number = 0;
+  private reportedPage: number = 0;
+  private appliedJump: number = 0;
+  private pendingSync: boolean = true;
+  private visible: boolean = false;
+  private disposed: boolean = false;
+  private viewport: PaperViewport = new PaperViewport();
+  private motion?: AnimatorResult;
+  private returnTop?: number;
+  private navigatingWith: number = 0;
+  @State edgeHint: string = '';
+  @State readyToAppend: boolean = false;
+  @State magnification: number = 0;
+  private appliedSteps: number = 0;
+  private reportedZoom: number = 0;
 
   // Active gesture state.
   private activePointerId: number = -1;
@@ -68,36 +101,145 @@ export struct InkCanvas {
 
   // ---- @Watch / redraw scheduling ----
 
-  onViewportChanged(): void {
-    this.cancelActive(false);
-    this.scheduleRedraw();
+  aboutToAppear(): void {
+    this.disposed = false;
+    this.appliedSteps = this.zoomSteps;
+    this.visible = this.interactive;
+    this.pendingSync = true;
   }
 
-  onPageKeyChanged(): void {
-    // Committed stroke objects are immutable, but a page switch drops the cache so
-    // memory stays bounded by the active page.
+  aboutToDisappear(): void {
+    this.disposed = true;
+    this.visible = false;
+    this.releasePages();
+    this.stopMotion();
+  }
+
+  private releasePages(): void {
+    this.pdfs.forEach((layer: PdfPageLayer) => { layer.dispose(); });
+    this.pdfs.clear();
     this.commandCache.clear();
-    this.cancelActive(false);
+  }
+
+  private syncSheets(): void {
+    if (!this.pendingSync) {
+      return;
+    }
+    this.pendingSync = false;
+    const pages = this.readPages();
+    if (pages.length === 0) {
+      this.releasePages();
+      this.sheets = [];
+      return;
+    }
+    const index = Math.min(this.pageIndex, pages.length - 1);
+    const changed = pages.length !== this.sheets.length ||
+      pages.some((page: NotePage, i: number) => this.sheets[i].id !== page.id);
+    if (changed || this.appliedJump !== this.jumpRequest) {
+      this.stopMotion();
+      this.cancelActive(false);
+      this.editIndex = index;
+      if (changed) {
+        this.releasePages();
+        this.viewport.setPages(pages.map((p: NotePage) => p.height), index);
+      } else {
+        this.viewport.jump(index);
+      }
+    } else if (!this.pendingReveal && this.reportedPage !== index && !this.viewport.isVisible(index)) {
+      this.viewport.jump(index);
+    }
+    this.sheets = pages.slice();
+    this.appliedJump = this.jumpRequest;
+    this.reportedPage = index;
+  }
+
+  private preparePages(first: number, last: number): void {
+    const margin: number = this.interactive ? 150 : 0;
+    const start = this.viewport.nearest(-margin);
+    const end = this.viewport.nearest(this.committedCtx.height + margin);
+    this.pdfs.forEach((layer: PdfPageLayer, index: number) => {
+      if (index < start || index > end) {
+        layer.dispose();
+        this.pdfs.delete(index);
+      } else if (index < first || index > last) {
+        layer.clearDetail();
+      }
+    });
+    this.commandCache.forEach((cache: Map<string, number[]>, index: number) => {
+      if (index < start || index > end) {
+        this.commandCache.delete(index);
+      }
+    });
+    const moving = this.viewport.moving || this.motion !== undefined;
+    for (let i = start; i <= end; i++) {
+      const page = this.sheets[i];
+      if (page.pdfIndex < 0) {
+        continue;
+      }
+      let pdf = this.pdfs.get(i);
+      if (!pdf) {
+        const dir = this.getUIContext().getHostContext()?.filesDir;
+        if (!dir) {
+          continue;
+        }
+        pdf = new PdfPageLayer(dir, this.documentId, page.pdfIndex, () => { this.scheduleRedraw(); });
+        this.pdfs.set(i, pdf);
+      }
+      const side = this.getUIContext().vp2px(Math.max(PAGE_WIDTH, page.height) * this.viewport.transform.scale);
+      const target = side < 720 ? 960 : side < 1350 ? 1600 : 2560;
+      pdf.prepare(this.interactive ? target : 380, moving);
+    }
+  }
+
+  cancelInput(): void {
+    this.stopMotion();
+    this.viewport.stop();
+    this.navigatingWith = 0;
+    this.magnification = 0;
+    this.edgeHint = '';
+    this.cancelActive(true);
+  }
+
+  resetView(): void {
+    this.cancelInput();
+    this.viewport.reset(this.fitWidth, this.pageIndex);
     this.scheduleRedraw();
   }
 
-  onStrokesChanged(): void {
+  adjustZoom(): void {
+    const steps = this.zoomSteps - this.appliedSteps;
+    this.appliedSteps = this.zoomSteps;
+    if (steps === 0 || !this.interactive) {
+      return;
+    }
+    this.cancelInput();
+    this.viewport.zoomBy(Math.pow(1.25, steps));
     this.scheduleRedraw();
   }
 
-  onRenderVersionChanged(): void {
+  queueReveal(): void {
+    this.cancelInput();
+    this.pendingReveal = true;
+    this.scheduleRedraw();
+  }
+
+  queueSync(): void {
+    this.pendingSync = true;
     this.scheduleRedraw();
   }
 
   // Coalesce the watcher notifications of one state update into a single repaint
   // on the next macrotask, after all @Prop values have been refreshed.
   private scheduleRedraw(): void {
-    if (this.redrawPending) {
+    if (this.redrawPending || !this.visible || this.disposed) {
       return;
     }
     this.redrawPending = true;
     setTimeout(() => {
       this.redrawPending = false;
+      if (this.disposed) {
+        return;
+      }
       const idle = this.activePointerId < 0;
       if (idle) {
         this.erasedIds = [];
@@ -114,21 +256,27 @@ export struct InkCanvas {
   private currentTransform(): PageTransform {
     const w = this.committedCtx.width > 0 ? this.committedCtx.width : this.liveCtx.width;
     const h = this.committedCtx.height > 0 ? this.committedCtx.height : this.liveCtx.height;
-    return computePageTransform(w, h, this.fitWidth, this.scrollFraction);
+    this.viewport.resize(w, h, this.interactive ? 12 : 4, this.fitWidth);
+    return this.viewport.sheet(this.editIndex);
   }
 
-  private commandsFor(stroke: InkStroke): number[] {
-    const cached = this.commandCache.get(stroke.id);
+  private commandsFor(index: number, stroke: InkStroke): number[] {
+    let cache = this.commandCache.get(index);
+    if (!cache) {
+      cache = new Map<string, number[]>();
+      this.commandCache.set(index, cache);
+    }
+    const cached = cache.get(stroke.id);
     if (cached !== undefined) {
       return cached;
     }
     const computed = renderStrokeCommands(stroke.points, stroke.brush, stroke.size);
-    this.commandCache.set(stroke.id, computed);
+    cache.set(stroke.id, computed);
     return computed;
   }
 
   private drawCommitted(): void {
-    if (!this.committedReady) {
+    if (!this.committedReady || !this.visible || this.disposed) {
       return;
     }
     const ctx = this.committedCtx;
@@ -137,45 +285,110 @@ export struct InkCanvas {
     if (width <= 0 || height <= 0) {
       return;
     }
-    const transform = computePageTransform(width, height, this.fitWidth, this.scrollFraction);
+    this.syncSheets();
+    if (this.sheets.length === 0) {
+      ctx.clearRect(0, 0, width, height);
+      return;
+    }
+    this.viewport.resize(width, height, this.interactive ? 12 : 4, this.fitWidth);
+    if (this.pendingReveal) {
+      const target = this.sheets.findIndex((p: NotePage) => p.id === this.revealSource.pageId);
+      if (target >= 0) {
+        this.pendingReveal = false;
+        this.viewport.reveal(this.revealSource.x, this.revealSource.y, target);
+        this.reportedPage = target;
+      }
+    }
+    if (this.interactive && !this.viewport.moving && this.reportedZoom !== this.viewport.zoomPercent()) {
+      this.reportedZoom = this.viewport.zoomPercent();
+      this.onZoom(this.reportedZoom);
+    }
     ctx.clearRect(0, 0, width, height);
+    const first = this.viewport.nearest(0);
+    const last = this.viewport.nearest(height);
+    this.preparePages(first, last);
+    for (let i = first; i <= last; i++) {
+      this.drawSheet(ctx, i, this.viewport.sheet(i));
+    }
+  }
 
-    // Paper sheet.
+  private drawSheet(ctx: CanvasRenderingContext2D, index: number, transform: PageTransform): void {
     ctx.save();
-    ctx.fillStyle = '#ffffff';
+    ctx.fillStyle = this.sheets[index].pdfIndex < 0 && this.paper === Paper.Cream ? '#fff6d7' : '#ffffff';
+    if (this.interactive) {
+      ctx.shadowColor = 'rgba(21, 31, 42, 0.13)';
+      ctx.shadowBlur = 7;
+      ctx.shadowOffsetY = 2;
+    }
     ctx.fillRect(transform.offsetX, transform.offsetY, transform.pageW, transform.pageH);
-    ctx.strokeStyle = '#d4dbe7';
-    ctx.lineWidth = 1;
-    ctx.strokeRect(transform.offsetX + 0.5, transform.offsetY + 0.5,
-      transform.pageW - 1, transform.pageH - 1);
+    ctx.restore();
+    ctx.save();
+    ctx.strokeStyle = 'rgba(41, 48, 64, 0.12)';
+    ctx.lineWidth = 0.5;
+    ctx.strokeRect(transform.offsetX, transform.offsetY, transform.pageW, transform.pageH);
     ctx.restore();
 
-    // Strokes, clipped to the page.
+    this.drawPage(ctx, transform, index, true);
+  }
+
+  // The source for the assistant is the page itself. Never include UI elements
+  // or the lasso overlay, and never sample the on-screen, downscaled thumbnail.
+  private drawPage(ctx: CanvasRenderer, transform: PageTransform, index: number, display: boolean = false): void {
+    const page = this.sheets[index];
     ctx.save();
     ctx.beginPath();
     ctx.rect(transform.offsetX, transform.offsetY, transform.pageW, transform.pageH);
     ctx.clip();
-    if (this.paperGrid) {
+    if (page.pdfIndex >= 0) {
+      const pdf = this.pdfs.get(index);
+      if (pdf && pdf.preview) {
+        const fit = Math.min(transform.pageW / pdf.width, transform.pageH / pdf.height);
+        const w = pdf.width * fit;
+        const h = pdf.height * fit;
+        const x = transform.offsetX + (transform.pageW - w) / 2;
+        const y = transform.offsetY + (transform.pageH - h) / 2;
+        if (display && this.interactive && !this.viewport.moving && !this.motion) {
+          pdf.refine(new PdfRegion(x, y, w, h, this.committedCtx.width, this.committedCtx.height,
+            this.getUIContext().vp2px(1)));
+        }
+        ctx.drawImage(pdf.preview, x, y, w, h);
+        const region = pdf.region;
+        if (pdf.detail && region) {
+          const sx = w / region.fullWidth;
+          const sy = h / region.fullHeight;
+          ctx.drawImage(pdf.detail, x + region.x * sx, y + region.y * sy, region.width * sx, region.height * sy);
+        }
+      } else if (this.interactive) {
+        ctx.fillStyle = '#5e6470';
+        ctx.font = '15px AdwaitaSans, sans-serif';
+        ctx.fillText(!pdf || pdf.failed ? 'PDF 原件不可用 · 仅显示批注' : '正在打开 PDF…',
+          transform.offsetX + 20, transform.offsetY + 36);
+      }
+    } else if (this.paper !== Paper.Plain && transform.pageW >= 90) {
+      if (this.paper === Paper.Cream) {
+        ctx.fillStyle = '#fff6d7';
+        ctx.fillRect(transform.offsetX, transform.offsetY, transform.pageW, transform.pageH);
+      }
       const step = 20 * transform.scale;
       ctx.beginPath();
-      ctx.strokeStyle = '#e2e8f3';
-      ctx.lineWidth = 0.55 * transform.scale;
+      ctx.strokeStyle = this.paper === Paper.Cream ? '#dfcfa5' : '#cedcec';
+      ctx.lineWidth = Math.max(0.35, 0.55 * transform.scale);
       for (let dx = step; dx < transform.pageW; dx += step) {
         ctx.moveTo(transform.offsetX + dx, 0);
-        ctx.lineTo(transform.offsetX + dx, height);
+        ctx.lineTo(transform.offsetX + dx, transform.offsetY + transform.pageH);
       }
       for (let dy = step; dy < transform.pageH; dy += step) {
         ctx.moveTo(0, transform.offsetY + dy);
-        ctx.lineTo(width, transform.offsetY + dy);
+        ctx.lineTo(transform.offsetX + transform.pageW, transform.offsetY + dy);
       }
       ctx.stroke();
     }
-    for (let i = 0; i < this.strokes.length; i++) {
-      const stroke = this.strokes[i];
-      if (this.erasedIds.indexOf(stroke.id) >= 0) {
+    for (let i = 0; i < page.strokes.length; i++) {
+      const stroke = page.strokes[i];
+      if (index === this.editIndex && this.erasedIds.indexOf(stroke.id) >= 0) {
         continue;
       }
-      drawInkCommands(ctx, this.commandsFor(stroke), stroke.color, transform, alphaForBrush(stroke.brush));
+      drawInkCommands(ctx, this.commandsFor(index, stroke), stroke.color, transform, alphaForBrush(stroke.brush));
     }
     ctx.restore();
   }
@@ -185,9 +398,21 @@ export struct InkCanvas {
       return;
     }
     const ctx = this.liveCtx;
-    const transform = computePageTransform(ctx.width, ctx.height, this.fitWidth, this.scrollFraction);
+    const transform = this.currentTransform();
     ctx.clearRect(0, 0, ctx.width, ctx.height);
     if (this.livePoints.length < 4) {
+      return;
+    }
+    if (this.selecting) {
+      ctx.save();
+      traceSelection(ctx, this.livePoints, transform);
+      ctx.fillStyle = 'rgba(58, 105, 217, 0.09)';
+      ctx.fill('evenodd');
+      ctx.lineWidth = 1.5;
+      ctx.setLineDash([6, 4]);
+      ctx.strokeStyle = '#3867d9';
+      ctx.stroke();
+      ctx.restore();
       return;
     }
     const commands = renderStrokeCommands(this.livePoints, this.liveBrush, this.liveSize);
@@ -204,7 +429,7 @@ export struct InkCanvas {
       return;
     }
     const ctx = this.liveCtx;
-    const transform = computePageTransform(ctx.width, ctx.height, this.fitWidth, this.scrollFraction);
+    const transform = this.currentTransform();
     ctx.clearRect(0, 0, ctx.width, ctx.height);
     const cx = transform.offsetX + pageX * transform.scale;
     const cy = transform.offsetY + pageY * transform.scale;
@@ -229,8 +454,134 @@ export struct InkCanvas {
 
   // ---- Gesture handling ----
 
+  private followReader(settled: boolean): void {
+    const page = this.viewport.nearest();
+    if (page !== this.reportedPage || settled) {
+      this.reportedPage = page;
+      this.onRead(page, settled);
+    }
+    this.edgeHint = settled || this.sheets.length < 2 ? '' : `${page + 1} / ${this.sheets.length}`;
+  }
+
+  private stopMotion(): void {
+    if (this.motion) {
+      const animation = this.motion;
+      this.motion = undefined;
+      animation.cancel();
+      if (this.returnTop !== undefined) {
+        this.viewport.transform.offsetY = this.returnTop;
+      }
+      this.returnTop = undefined;
+      this.edgeHint = '';
+    }
+  }
+
+  private animateTop(start: number, end: number, duration: number, spring: boolean = true): void {
+    this.stopMotion();
+    if (Math.abs(start - end) < 0.5) {
+      this.viewport.transform.offsetY = end;
+      this.followReader(true);
+      this.scheduleRedraw();
+      return;
+    }
+    this.viewport.transform.offsetY = start;
+    this.returnTop = spring ? end : undefined;
+    const animation = this.getUIContext().createAnimator({
+      duration: duration, delay: 0, easing: 'ease-out', fill: 'forwards',
+      direction: 'normal', iterations: 1, begin: 0, end: 1
+    });
+    this.motion = animation;
+    animation.onFrame = (progress: number) => {
+      if (this.motion === animation) {
+        this.viewport.transform.offsetY = start + (end - start) * progress;
+        this.followReader(false);
+        this.drawCommitted();
+      }
+    };
+    animation.onFinish = () => {
+      if (this.motion === animation) {
+        this.motion = undefined;
+        this.returnTop = undefined;
+        this.viewport.transform.offsetY = end;
+        this.followReader(true);
+        this.drawCommitted();
+      }
+    };
+    animation.play();
+  }
+
+  private navigate(event: TouchEvent): void {
+    const touches = event.touches;
+    const count = Math.min(2, touches.length);
+    if (count < 1) {
+      return;
+    }
+    const a = touches[0];
+    const b = touches[count - 1];
+    const cx = (a.x + b.x) / 2;
+    const cy = (a.y + b.y) / 2;
+    const span = count === 2 ? Math.max(1, Math.hypot(a.x - b.x, a.y - b.y)) : 0;
+    const time = nanosToMillis(event.timestamp);
+    if (count !== this.navigatingWith || event.type === TouchType.Down) {
+      this.cancelActive(true);
+      this.pdfs.forEach((pdf: PdfPageLayer) => { pdf.pause(); });
+      this.navigatingWith = count;
+      this.viewport.begin(cx, cy, span, time);
+    } else {
+      this.viewport.move(cx, cy, span, time);
+    }
+    this.magnification = this.viewport.pinching ? this.viewport.zoomPercent() : 0;
+    const pull = this.viewport.pull;
+    this.followReader(false);
+    this.readyToAppend = this.viewport.appendReady();
+    if (pull < -17) {
+      this.edgeHint = this.readyToAppend ? '松手新建一页' : '继续上拉，新建一页';
+    }
+    this.scheduleRedraw();
+  }
+
+  private endNavigation(event: TouchEvent): void {
+    this.edgeHint = '';
+    this.magnification = 0;
+    this.navigatingWith = 0;
+    this.readyToAppend = false;
+    if (event.type === TouchType.Up && this.viewport.appendReady()) {
+      this.viewport.stop();
+      this.onAppend();
+    } else {
+      const start = this.viewport.transform.offsetY;
+      const spring = this.viewport.pull !== 0;
+      const distance = this.viewport.settle(event.type === TouchType.Up ?
+        nanosToMillis(event.timestamp) : Number.MAX_VALUE);
+      this.animateTop(start, start + distance, spring ? 180 : 340, spring);
+    }
+  }
+
   private handleTouch(event: TouchEvent): void {
+    if (!this.interactive || this.sheets.length === 0) {
+      return;
+    }
     const kind = StylusTool.classify(event.sourceTool);
+    if (event.type === TouchType.Down) {
+      this.stopMotion();
+      if (StylusTool.isStylus(kind) && this.navigatingWith > 0) {
+        this.cancelInput();
+      }
+    }
+    if (!StylusTool.isStylus(this.activeKind) && !StylusTool.isStylus(kind)) {
+      if (this.navigatingWith > 0 && (event.type === TouchType.Up || event.type === TouchType.Cancel)) {
+        this.endNavigation(event);
+        return;
+      }
+      if (event.type === TouchType.Down && ((this.stylusOnly && !this.selecting) || event.touches.length >= 2)) {
+        this.navigate(event);
+        return;
+      }
+      if (event.type === TouchType.Move && (this.navigatingWith > 0 || event.touches.length >= 2)) {
+        this.navigate(event);
+        return;
+      }
+    }
     if (event.type === TouchType.Down) {
       this.handleDown(event, kind);
     } else if (event.type === TouchType.Move) {
@@ -254,18 +605,24 @@ export struct InkCanvas {
       }
       this.cancelActive(true);
     }
-    if (!StylusTool.acceptsDrawing(kind, this.stylusOnly)) {
+    if (!StylusTool.acceptsDrawing(kind, this.stylusOnly && !this.selecting)) {
       return;
     }
     if (event.changedTouches.length === 0) {
       return;
     }
     const touch: TouchObject = event.changedTouches[0];
+    const index = this.viewport.hit(touch.x, touch.y);
+    if (index < 0) {
+      return;
+    }
+    // Pin the entire gesture to the sheet under the original pen contact.
+    this.editIndex = index;
+    const transform = this.currentTransform();
     this.activePointerId = touch.id;
     this.activeKind = kind;
 
-    const useEraser = kind === InputKind.StylusEraser || this.tool === ToolKind.Eraser;
-    const transform = this.currentTransform();
+    const useEraser = !this.selecting && (kind === InputKind.StylusEraser || this.tool === ToolKind.Eraser);
     const x = viewXToPage(transform, touch.x);
     const y = viewYToPage(transform, touch.y);
 
@@ -473,8 +830,9 @@ export struct InkCanvas {
   private eraseAt(x: number, y: number): void {
     const radius = eraserRadiusForSize(this.strokeSize);
     let changed = false;
-    for (let i = 0; i < this.strokes.length; i++) {
-      const stroke = this.strokes[i];
+    const strokes = this.sheets[this.editIndex].strokes;
+    for (let i = 0; i < strokes.length; i++) {
+      const stroke = strokes[i];
       if (this.erasedIds.indexOf(stroke.id) >= 0) {
         continue;
       }
@@ -492,6 +850,29 @@ export struct InkCanvas {
     this.drawingStroke = false;
     const points = this.livePoints;
     this.livePoints = [];
+    if (this.selecting) {
+      this.clearLive();
+      let clip: QuestionClip | undefined = undefined;
+      try {
+        const page = this.sheets[this.editIndex];
+        if (page.pdfIndex < 0 || this.pdfs.get(this.editIndex)?.preview) {
+          const label = page.pdfIndex >= 0 ? `PDF 第 ${page.pdfIndex + 1} 页` : `笔记第 ${this.editIndex + 1} 页`;
+          const scale = this.getUIContext().vp2px(this.viewport.transform.scale);
+          clip = captureSelection(points, PAGE_WIDTH, page.height, page.id, label, scale,
+            (ctx: OffscreenCanvasRenderingContext2D, transform: PageTransform) => {
+              this.drawPage(ctx, transform, this.editIndex);
+            });
+        }
+      } catch (_) {
+        // Reject an unavailable region instead of sending a blank attachment.
+      }
+      if (clip) {
+        this.reportedPage = this.editIndex;
+        this.onRead(this.editIndex, true);
+      }
+      this.onSelection(clip);
+      return;
+    }
     if (points.length < 4) {
       this.clearLive();
       return;
@@ -504,7 +885,7 @@ export struct InkCanvas {
     stroke.points = points;
     // The live canvas keeps showing the stroke until the parent bumps
     // renderVersion, which schedules a committed repaint and then clears live.
-    this.onStrokeCommitted(stroke);
+    this.onStrokeCommitted(this.sheets[this.editIndex].id, stroke);
   }
 
   private finishErase(): void {
@@ -515,7 +896,7 @@ export struct InkCanvas {
     }
     const ids = this.erasedIds.slice();
     // erasedIds is cleared by the scheduled redraw after the parent removes them.
-    this.onEraseStrokes(ids);
+    this.onEraseStrokes(this.sheets[this.editIndex].id, ids);
   }
 
   private resetActive(): void {
@@ -553,12 +934,35 @@ export struct InkCanvas {
     }
     .width('100%')
     .height('100%')
-    .backgroundColor($r('sys.color.background_primary'))
     .onAreaChange(() => {
+      this.stopMotion();
       this.scheduleRedraw();
+    })
+    .onVisibleAreaChange([0], (visible: boolean) => {
+      if (!this.interactive && this.visible !== visible) {
+        this.visible = visible;
+        if (visible) {
+          this.queueSync();
+        } else {
+          this.releasePages();
+        }
+      }
     })
     .onTouch((event: TouchEvent) => {
       this.handleTouch(event);
     })
+    .overlay(this.feedback(), { align: this.magnification > 0 ? Alignment.Top : Alignment.Bottom })
+  }
+
+  @Builder
+  feedback() {
+    if (this.edgeHint || this.magnification > 0) {
+      Text(this.magnification > 0 ? `${this.magnification}%` : this.edgeHint)
+        .fontSize(14).fontWeight(FontWeight.Medium)
+        .fontColor(this.readyToAppend ? $r('sys.color.font_emphasize') : $r('sys.color.font_secondary'))
+        .padding({ left: 16, right: 16, top: 8, bottom: 8 })
+        .backgroundColor($r('sys.color.comp_background_list_card'))
+        .borderRadius(22).margin(10).hitTestBehavior(HitTestMode.None)
+    }
   }
 }

@@ -1,16 +1,21 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { flushSync } from 'react-dom'
 import { ChevronLeft, ChevronRight, Plus, ZoomIn, ZoomOut } from 'lucide-react'
 import { InkEngine, type Stats } from './ink/engine'
+import { installNavigation, type Position } from './ink/navigation'
+import { clampZoom, MAX_ZOOM, MIN_ZOOM, nearbyPages, nearestPage, PaperScroll, remapY, zoomAnchor } from './ink/viewport'
 import type { Selection, StrokeTool, Tool } from './ink/types'
 import {
   createPage,
   createPageForMode,
   paperModeForPages,
+  readPaper,
+  type Paper,
   type PaperMode,
   type PageData,
 } from './notebook'
-import { backend, DEFAULT_SETTINGS, type AiSettings, type Attachment } from './ipc'
-import { getPdfPageSize, loadPdf, type PdfSource } from './pdf'
+import { backend, DEFAULT_SETTINGS, type AiSettings, type QuestionSource } from './ipc'
+import { getPdfPageSize, loadPdf, releasePdf, type PdfSource } from './pdf'
 import { renderPageRegion } from './pageRender'
 import { packNotebook, unpackNotebook } from './document'
 import {
@@ -23,9 +28,10 @@ import {
 import { TitleBar } from './ui/TitleBar'
 import { Toolbar } from './ui/Toolbar'
 import { PageSidebar } from './ui/PageSidebar'
-import { PagePreview } from './ui/PagePreview'
-import { PdfBackground } from './ui/PdfBackground'
-import { AiPanel } from './ui/AiPanel'
+import { PageSheet } from './ui/PageSheet'
+import type { ChatPane } from './panorama'
+import { PanoramaWorkspace, usePanorama } from './ui/PanoramaWorkspace'
+import { useStudyPanels } from './ui/useStudyPanels'
 import { SettingsDialog } from './ui/SettingsDialog'
 import { AppearanceDialog } from './ui/AppearanceDialog'
 import { HomeScreen } from './ui/HomeScreen'
@@ -33,8 +39,8 @@ import { LeaveDialog } from './ui/LeaveDialog'
 import { Hud } from './ui/Hud'
 import { Presence } from './ui/Presence'
 
-const PAGE_GAP = 26
-const PAGE_PAD_X = 44
+const PAGE_GAP = 12
+const PAGE_PAD_X = 24
 const PAGE_PAD_Y = 24
 
 interface PageLayoutItem {
@@ -50,11 +56,20 @@ interface PageLayout {
   items: PageLayoutItem[]
 }
 
+interface HistoryEntry {
+  pages: PageData[]
+  index: number
+  orientation: PaperMode
+  paper: Paper
+}
+
 function buildPageLayout(pages: readonly PageData[], zoom: number): PageLayout {
   let maxWidth = 0
   for (const page of pages) maxWidth = Math.max(maxWidth, page.width)
 
-  const width = maxWidth * zoom + PAGE_PAD_X * 2
+  // CSS adds half a viewport on either side, so even a small page can be
+  // moved off-centre. Opening a side panel preserves its horizontal offset.
+  const width = maxWidth * zoom
   let top = PAGE_PAD_Y
   const items = pages.map((page) => {
     const itemWidth = page.width * zoom
@@ -71,7 +86,7 @@ function buildPageLayout(pages: readonly PageData[], zoom: number): PageLayout {
 
   return {
     width,
-    height: Math.max(top - PAGE_GAP + PAGE_PAD_Y, PAGE_PAD_Y * 2),
+    height: top - PAGE_GAP + 60,
     items,
   }
 }
@@ -83,18 +98,25 @@ export default function App() {
   const [leaveOpen, setLeaveOpen] = useState(false)
 
   const [sidebarOpen, setSidebarOpen] = useState(false)
-  const [aiOpen, setAiOpen] = useState(false)
-  const [grid, setGrid] = useState(false)
+  const panorama = usePanorama()
+  const aiOpen = panorama.state.open
+  const [paper, setPaper] = useState<Paper>('plain')
+  const paperRef = useRef<Paper>('plain')
   const previousPanels = useRef({ sidebar: true, ai: true })
+
+  function toggleAi() {
+    if (aiOpen) panorama.hide()
+    else panorama.show('reading')
+  }
 
   function toggleFocus() {
     if (sidebarOpen || aiOpen) {
       previousPanels.current = { sidebar: sidebarOpen, ai: aiOpen }
       setSidebarOpen(false)
-      setAiOpen(false)
+      panorama.hide()
     } else {
       setSidebarOpen(previousPanels.current.sidebar)
-      setAiOpen(previousPanels.current.ai)
+      if (previousPanels.current.ai) panorama.show('reading')
     }
   }
   const [settingsOpen, setSettingsOpen] = useState(false)
@@ -105,7 +127,6 @@ export default function App() {
   const [dirty, setDirty] = useState(false)
   const [importing, setImporting] = useState(false)
   const [notice, setNotice] = useState<string | null>(null)
-  const [orientation, setOrientation] = useState<PaperMode>('portrait')
 
   const [tool, setTool] = useState<Tool>('pen')
   const toolStyles = prefs.brushes
@@ -116,24 +137,39 @@ export default function App() {
   const [pageIndex, setPageIndexState] = useState(0)
   const [pageVersion, setPageVersion] = useState(0)
   const [revealTick, setRevealTick] = useState(0)
-  const [attachments, setAttachments] = useState<Attachment[]>([])
+  const selectionTarget = useRef<ChatPane>('main')
+  const previousTool = useRef<Tool>('pen')
+  const history = useRef<{ undo: HistoryEntry[]; redo: HistoryEntry[] }>({ undo: [], redo: [] })
   const [settings, setSettings] = useState<AiSettings>(DEFAULT_SETTINGS)
+  const study = useStudyPanels({
+    view: panorama, settings, animations: prefs.animations, saveSettings,
+    select: target => chooseTool('lasso', target),
+    reveal: revealSelection,
+  })
   const [stats, setStats] = useState<Stats | null>(null)
 
-  const pagesRef = useRef<PageData[]>([createPageForMode('portrait')])
+  const pagesRef = useRef<PageData[]>([])
+  if (!pagesRef.current.length) pagesRef.current.push(createPageForMode('portrait'))
   const pdfMapRef = useRef(new Map<string, PdfSource>())
   const pageIndexRef = useRef(0)
   const debugRef = useRef(false)
   const userZoomedRef = useRef(false)
+  const wholePageRef = useRef(false)
   const zoomRef = useRef(1)
   const noticeTimerRef = useRef(0)
   const dirtyRef = useRef(false)
+  const documentId = useRef(0)
+  const revision = useRef(0)
+  const saving = useRef(false)
   const docNameRef = useRef('未命名笔记')
   const orientationRef = useRef<PaperMode>('portrait')
   const viewRef = useRef<'home' | 'editor'>('home')
   const filePathRef = useRef<string | null>(null)
-  const pageLayoutRef = useRef<PageLayout>(buildPageLayout(pagesRef.current, 1))
-  const revealRequestRef = useRef<{ index: number; center: boolean } | null>(null)
+  const pageLayout = useMemo(() => buildPageLayout(pagesRef.current, zoom), [pageVersion, zoom])
+  const pageLayoutRef = useRef(pageLayout)
+  const reading = useRef(new PaperScroll())
+  const revealedTop = useRef<number | undefined>(undefined)
+  const revealRequestRef = useRef<{ index: number; center: boolean; region?: QuestionSource['rect'] } | null>(null)
 
   const workspaceRef = useRef<HTMLElement>(null)
   const scrollRef = useRef<HTMLDivElement>(null)
@@ -146,17 +182,18 @@ export default function App() {
   const engineRef = useRef<InkEngine | null>(null)
 
   debugRef.current = debug
+  paperRef.current = paper
+  if (tool !== 'select' && tool !== 'lasso') previousTool.current = tool
   dirtyRef.current = dirty
   docNameRef.current = docName
-  orientationRef.current = orientation
   viewRef.current = view
   zoomRef.current = zoom
 
-  const pageLayout = buildPageLayout(pagesRef.current, zoom)
   pageLayoutRef.current = pageLayout
   const currentInfinite = pagesRef.current[pageIndex]?.infinite ?? false
 
   function markDirty() {
+    revision.current++
     dirtyRef.current = true
     setDirty(true)
   }
@@ -203,7 +240,71 @@ export default function App() {
     const engine = engineRef.current
     if (!engine) return
     const page = pagesRef.current[pageIndexRef.current]
-    if (page) page.strokes = [...engine.getStrokes()]
+    if (page) pagesRef.current[pageIndexRef.current] = { ...page, strokes: [...engine.getStrokes()] }
+  }
+
+  function beginDocument(nextPaper: Paper) {
+    documentId.current++
+    reading.current = new PaperScroll()
+    revealedTop.current = undefined
+    study.reset()
+    selectionTarget.current = 'main'
+    setTool(previousTool.current)
+    history.current = { undo: [], redo: [] }
+    wholePageRef.current = false
+    setPaper(nextPaper)
+    paperRef.current = nextPaper
+    pdfMapRef.current.forEach(releasePdf)
+    pdfMapRef.current.clear()
+  }
+
+  // Only the changed page and its stroke list are replaced. Other pages, PDF
+  // sources and immutable stroke points are shared by all history entries.
+  function snapshot(): HistoryEntry {
+    return { pages: pagesRef.current.slice(), index: pageIndexRef.current,
+      orientation: orientationRef.current, paper: paperRef.current }
+  }
+
+  function rememberEdit() {
+    const stack = history.current
+    stack.undo.push(snapshot())
+    if (stack.undo.length > 120) stack.undo.shift()
+    stack.redo = []
+  }
+
+  function changePaper(next: Paper) {
+    if (paperRef.current === next) return
+    rememberEdit()
+    setPaper(next)
+    paperRef.current = next
+    markDirty()
+  }
+
+  function restoreEdit(direction: 'undo' | 'redo') {
+    const stack = history.current
+    const entry = stack[direction].pop()
+    if (!entry) return
+    engineRef.current?.cancelGesture()
+    const reverse = snapshot()
+    const sameSheets = reverse.pages.length === entry.pages.length
+    if (sameSheets) reverse.index = entry.index
+    stack[direction === 'undo' ? 'redo' : 'undo'].push(reverse)
+    const oldId = pagesRef.current[pageIndexRef.current].id
+    const page = entry.pages[entry.index]
+    pagesRef.current = entry.pages
+    orientationRef.current = entry.orientation
+    paperRef.current = entry.paper
+    setPaper(entry.paper)
+    engineRef.current?.loadStrokes(page.strokes, page.width, page.height, oldId === page.id)
+    setPageIndex(entry.index)
+    setPageVersion(v => v + 1)
+    markDirty()
+    const scroll = scrollRef.current
+    const item = pageLayoutRef.current.items[entry.index]
+    if (!sameSheets || (oldId !== page.id && scroll && item &&
+        (item.top >= scroll.scrollTop + scroll.clientHeight || item.top + item.height <= scroll.scrollTop))) {
+      requestReveal(entry.index)
+    }
   }
 
   function getPdfForPage(page: PageData): PdfSource | undefined {
@@ -212,136 +313,172 @@ export default function App() {
 
   function handleSelection(selection: Selection) {
     const engine = engineRef.current
-    if (!engine) return
+    const target = selectionTarget.current
+    if (!engine || study.busy.current[target]) return
 
     const { rect, polygon } = selection
-    const page = pagesRef.current[pageIndexRef.current]
+    const index = pageIndexRef.current
+    const page = pagesRef.current[index]
+    const label = page.background ? `PDF 第 ${page.background.pageNumber} 页` : `笔记第 ${index + 1} 页`
     const snapshot: PageData = { ...page, strokes: [...engine.getStrokes()] }
-    // 长边目标 1600px：手写下标在这个分辨率下才看得清
-    const scale = Math.min(4, Math.max(2, 1600 / Math.max(rect.w, rect.h)))
-
-    void renderPageRegion(snapshot, getPdfForPage(snapshot), rect, scale, true, polygon)
-      .then((canvas) => {
-        const dataUrl = canvas.toDataURL('image/png')
-        setAttachments((prev) => [...prev, { id: crypto.randomUUID(), dataUrl }])
-        setAiOpen(true)
-      })
-      .catch((error) => {
-        console.error('选区导出失败', error)
-        showNotice('选区导出失败，请重试')
-      })
+    const scale = Math.min(12, Math.max(4, engine.getZoom() * window.devicePixelRatio),
+      1760 / Math.max(rect.w, rect.h))
+    setTool(previousTool.current)
+    void study.capture(target, async () => {
+      const canvas = await renderPageRegion(snapshot, getPdfForPage(snapshot), rect, scale, true, polygon, paperRef.current)
+      if (!pagesRef.current.some(p => p.id === page.id)) return
+      const dataUrl = canvas.toDataURL('image/png')
+      if (!dataUrl.startsWith('data:image/png;base64,')) throw new Error('无法生成图片')
+      return { id: crypto.randomUUID(), dataUrl, pageId: page.id, label, rect }
+    }).catch(error => {
+      console.error('选区导出失败', error)
+      showNotice('选区导出失败，请重试')
+    })
   }
 
-  function fitWorkspace() {
+  function revealSelection(clip: QuestionSource) {
+    const index = pagesRef.current.findIndex(page => page.id === clip.pageId)
+    if (index < 0) return showNotice('原页已被删除')
+    panorama.show('notes')
+    goToPage(index)
+    requestReveal(index, true, clip.rect)
+  }
+
+  function chooseTool(next: Tool, target?: ChatPane) {
+    if (next === 'select' || next === 'lasso') {
+      if (!target && engineRef.current?.getTool() === next) return setTool(previousTool.current)
+      selectionTarget.current = target ?? 'main'
+      if (study.busy.current[selectionTarget.current]) return showNotice('请等当前回答结束或停止生成后再圈选')
+      if (aiOpen) panorama.show('notes')
+    }
+    setTool(next)
+  }
+
+  function fitWorkspace(preservePosition = false) {
     const page = pagesRef.current[pageIndexRef.current]
     if (!page) return
 
     if (page.infinite) {
+      if (preservePosition) return
       userZoomedRef.current = false
       setZoom(1)
       engineRef.current?.resetInfiniteView()
       return
     }
 
-    const workspace = workspaceRef.current
-    if (!workspace) return
-    const available = Math.max(120, workspace.clientWidth - PAGE_PAD_X * 2)
-    const next = Math.min(1.35, Math.max(0.2, available / page.width))
-    setZoom(Math.round(next * 100) / 100)
+    const scroll = scrollRef.current
+    if (!scroll) return
+    const available = Math.max(120, scroll.clientWidth - PAGE_PAD_X * 2)
+    const limit = wholePageRef.current ? (scroll.clientHeight - PAGE_PAD_Y * 2) / page.height : MAX_ZOOM
+    const next = Math.floor(clampZoom(Math.min(limit, available / page.width)) * 1000) / 1000
+    if (next === zoomRef.current) return
+    if (preservePosition) {
+      const index = pageIndexRef.current
+      const before = pageLayoutRef.current.items
+      // Hold the first readable line even if it belongs to the previous page.
+      const y = reading.current.read(scroll).y + PAGE_PAD_Y
+      flushSync(() => setZoom(next))
+      const target = pageLayoutRef.current.items[index]
+      reading.current.move(scroll, target.left + target.width / 2,
+        remapY(before, pageLayoutRef.current.items, y) - PAGE_PAD_Y)
+    } else setZoom(next)
   }
 
-  function revealPage(index: number, center = false) {
-    const targetPage = pagesRef.current[index]
-    if (targetPage?.infinite) return
-    let tries = 0
+  function fit(wholePage: boolean) {
+    wholePageRef.current = wholePage
+    userZoomedRef.current = false
+    fitWorkspace()
+    requestReveal(pageIndexRef.current, true)
+  }
 
-    const apply = () => {
-      tries += 1
-      const scroll = scrollRef.current
-      const item = pageLayoutRef.current.items[index]
-      const page = pagesRef.current[index]
-      if (!scroll) return
-      if (!item || !page) {
-        if (tries < 20) window.setTimeout(apply, 16)
-        return
+  function moveView(from: Position, to: Position, scale: number): number {
+    const scroll = scrollRef.current
+    const engine = engineRef.current
+    if (!scroll || !engine || engine.isInteracting()) return 0
+    const next = clampZoom(scale)
+    const old = zoomRef.current
+    if (next !== old || from.x !== to.x) userZoomedRef.current = true
+    if (engine.isInfinite()) {
+      if (next !== old) {
+        engine.zoomAt(from.x, from.y, next)
+        zoomRef.current = next
+        setZoom(next)
       }
-
-      let targetLeft: number
-      let targetTop: number
-      if (center || page.infinite) {
-        targetLeft = item.left + item.width / 2 - scroll.clientWidth / 2
-        targetTop = item.top + item.height / 2 - scroll.clientHeight / 2
-      } else {
-        targetLeft = item.left - 24
-        targetTop = item.top - 24
-      }
-
-      const maxLeft = Math.max(0, scroll.scrollWidth - scroll.clientWidth)
-      const maxTop = Math.max(0, scroll.scrollHeight - scroll.clientHeight)
-      const clampedLeft = Math.max(0, Math.min(targetLeft, maxLeft))
-      const clampedTop = Math.max(0, Math.min(targetTop, maxTop))
-
-      // 新页面刚插入时滚动区域可能还没撑开，等一两帧再滚
-      const waitingForLayout =
-        tries < 20 &&
-        (Math.abs(clampedLeft - targetLeft) > 2 || Math.abs(clampedTop - targetTop) > 2)
-
-      if (waitingForLayout) {
-        window.setTimeout(apply, 16)
-        return
-      }
-
-      scroll.scrollLeft = clampedLeft
-      scroll.scrollTop = clampedTop
+      engine.panBy(from.x - to.x, from.y - to.y)
+      return 0
     }
-
-    window.setTimeout(apply, 0)
+    const origin = reading.current.read(scroll)
+    let x = origin.x + from.x - to.x
+    let y = origin.y + from.y - to.y
+    if (next !== old) {
+      const bounds = scroll.getBoundingClientRect()
+      const before = pageLayoutRef.current.items
+      const anchorY = origin.y + from.y - bounds.top
+      const index = nearestPage(before, anchorY)
+      const item = before[index]
+      const cx = bounds.left + scroll.clientWidth / 2
+      const docX = (origin.x + from.x - cx - item.left) / old
+      flushSync(() => setZoom(next))
+      const target = pageLayoutRef.current.items[index]
+      x = target.left + docX * next + cx - to.x
+      y = remapY(before, pageLayoutRef.current.items, anchorY) + bounds.top - to.y
+    }
+    return reading.current.move(scroll, x, y)
   }
 
   function setManualZoom(next: number) {
-    userZoomedRef.current = true
-    const page = pagesRef.current[pageIndexRef.current]
-    const maxZoom = page?.infinite ? 1.5 : 3
-    const target = Math.min(maxZoom, Math.max(0.2, Math.round(next * 10) / 10))
-
-    if (page?.infinite) {
-      const rect = pageRef.current?.getBoundingClientRect()
-      if (rect) {
-        engineRef.current?.zoomAt(
-          rect.left + rect.width / 2,
-          rect.top + rect.height / 2,
-          target,
-        )
-      }
-      setZoom(target)
-      return
+    const scroll = scrollRef.current
+    const sheet = pageRef.current?.getBoundingClientRect()
+    if (!scroll || !sheet) return
+    const bounds = scroll.getBoundingClientRect()
+    const center = {
+      x: zoomAnchor(bounds.left, scroll.clientWidth, sheet.left, sheet.width),
+      y: zoomAnchor(bounds.top, scroll.clientHeight, sheet.top, sheet.height),
     }
-
-    setZoom(target)
-    requestReveal(pageIndexRef.current, false)
+    moveView(center, center, next)
   }
 
-  function requestReveal(index: number, center = false) {
-    revealRequestRef.current = { index, center }
+  function requestReveal(index: number, center = false, region?: QuestionSource['rect']) {
+    revealRequestRef.current = { index, center, region }
     setRevealTick((value) => value + 1)
   }
 
   function refitSoon() {
+    const id = documentId.current
     requestAnimationFrame(() => {
+      if (id !== documentId.current) return
       engineRef.current?.resize()
       if (!userZoomedRef.current) fitWorkspace()
-      requestReveal(
-        pageIndexRef.current,
-        pagesRef.current[pageIndexRef.current]?.infinite,
-      )
+      requestReveal(pageIndexRef.current, true)
     })
   }
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     const request = revealRequestRef.current
     if (!request) return
     revealRequestRef.current = null
-    revealPage(request.index, request.center)
+    const scroll = scrollRef.current
+    const item = pageLayoutRef.current.items[request.index]
+    if (!scroll || !item) return
+    const region = request.region
+    if (pagesRef.current[request.index]?.infinite) {
+      if (region) engineRef.current?.revealRegion(region)
+      return
+    }
+    if (region) {
+      const half = Math.min(item.width / 2, scroll.clientWidth / 2 - PAGE_PAD_X)
+      reading.current.move(scroll,
+        item.left + Math.max(half, Math.min(item.width - half, (region.x + region.w / 2) * zoom)),
+        item.top + (region.y + region.h / 2) * zoom - scroll.clientHeight / 2)
+      userZoomedRef.current = true
+    } else {
+      const x = request.center || !userZoomedRef.current ? item.left + item.width / 2 : reading.current.read(scroll).x
+      const padding = Math.max(PAGE_PAD_Y, (scroll.clientHeight - item.height) / 2)
+      reading.current.move(scroll, x, item.top - padding)
+    }
+    // With multiple short pages in view, clamping at the book's edge can put
+    // a different sheet at the midpoint. Keep the explicit jump until scrolling.
+    revealedTop.current = scroll.scrollTop
   }, [revealTick])
 
   // ------------------------------------------------------------- 引擎生命周期
@@ -351,6 +488,7 @@ export default function App() {
 
     const engine = new InkEngine({
       page: pageRef.current,
+      viewport: scrollRef.current!,
       committed: committedRef.current!,
       live: liveRef.current!,
       overlay: overlayRef.current!,
@@ -358,6 +496,7 @@ export default function App() {
     engineRef.current = engine
     engine.setInfinite(currentInfinite)
 
+    engine.onBeforeEdit = rememberEdit
     engine.onChange = () => {
       flushCurrentPage()
       markDirty()
@@ -371,14 +510,30 @@ export default function App() {
     engine.start()
     engine.setAccentColor(prefs.themeColor)
     engine.setPenOnly(prefs.penOnly)
+    engine.setTool(tool)
+    engine.setEraserRadius(eraserRadius)
+    engine.setBarrelEraser(barrelEraser)
+    engine.setZoom(zoom)
+    for (const [name, style] of Object.entries(toolStyles)) engine.setToolStyle(name as StrokeTool, style)
     const page = pagesRef.current[pageIndexRef.current]
     engine.loadStrokes(page.strokes, page.width, page.height)
+
+    const uninstall = installNavigation(scrollRef.current!, engine, {
+      activate(index, event) {
+        if (index === pageIndexRef.current || !pagesRef.current[index]) return
+        flushSync(() => goToPage(index))
+        engine.pointerDown(event)
+      },
+      move: moveView,
+      append: addPage,
+    })
 
     if (import.meta.env.DEV) {
       ;(window as unknown as { __mathnoteEngine?: InkEngine }).__mathnoteEngine = engine
     }
 
     return () => {
+      uninstall()
       engine.dispose()
       engineRef.current = null
     }
@@ -408,9 +563,13 @@ export default function App() {
     engineRef.current?.setPenOnly(prefs.penOnly)
   }, [prefs.penOnly])
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     engineRef.current?.setZoom(zoom)
   }, [zoom])
+
+  useLayoutEffect(() => {
+    engineRef.current?.updateViewport()
+  }, [pageIndex, pageVersion, revealTick])
 
   useEffect(() => {
     if (view !== 'editor') return
@@ -429,22 +588,19 @@ export default function App() {
     const workspace = workspaceRef.current
     if (!workspace) return
 
-    // 侧栏展开/收起会连续改变工作区宽度：先逐帧重设画布，
-    // 等尺寸稳定后再自适应缩放，避免跟动画抢布局。
+    // Resize the drawing surface during a drag, then refit when motion stops.
     let frame = 0
     let timer = 0
+    function refit() {
+      if (viewRef.current !== 'editor' || userZoomedRef.current) return
+      if (engineRef.current?.isInteracting()) timer = window.setTimeout(refit, 120)
+      else fitWorkspace(true)
+    }
     const observer = new ResizeObserver(() => {
       cancelAnimationFrame(frame)
-      frame = requestAnimationFrame(() => engineRef.current?.resize())
-
+      frame = requestAnimationFrame(() => engineRef.current?.updateViewport())
       window.clearTimeout(timer)
-      timer = window.setTimeout(() => {
-        if (!userZoomedRef.current) fitWorkspace()
-        requestReveal(
-          pageIndexRef.current,
-          pagesRef.current[pageIndexRef.current]?.infinite,
-        )
-      }, 260)
+      timer = window.setTimeout(refit, 120)
     })
     observer.observe(workspace)
 
@@ -461,67 +617,24 @@ export default function App() {
     if (!scroll) return
 
     const onWheel = (event: WheelEvent) => {
-      const current = pagesRef.current[pageIndexRef.current]
       const engine = engineRef.current
-      if (!current || !engine) return
-
-      if (current.infinite) {
+      if (!engine) return
+      if (engine.isInteracting()) {
         event.preventDefault()
-        if (engine.isInteracting()) return
-
-        if (event.ctrlKey || event.metaKey) {
-          const previous = zoomRef.current
-          const factor = Math.exp(-event.deltaY * 0.0015)
-          const next = Math.min(
-            1.5,
-            Math.max(0.2, Math.round(previous * factor * 100) / 100),
-          )
-          if (next === previous) return
-          userZoomedRef.current = true
-          engine.zoomAt(event.clientX, event.clientY, next)
-          setZoom(next)
-          return
-        }
-
-        engine.panBy(event.deltaX, event.deltaY)
-        userZoomedRef.current = true
         return
       }
-
-      if (!event.ctrlKey && !event.metaKey) return
+      if (!event.ctrlKey && !event.metaKey) {
+        if (event.deltaX || event.shiftKey) userZoomedRef.current = true
+        if (engine.isInfinite()) {
+          event.preventDefault()
+          engine.panBy(event.deltaX, event.deltaY)
+        }
+        return
+      }
       event.preventDefault()
-
-      const page = pageRef.current
-      if (!page) return
-
-      const previous = zoomRef.current
+      const point = { x: event.clientX, y: event.clientY }
       const factor = Math.exp(-event.deltaY * 0.0015)
-      const next = Math.min(3, Math.max(0.2, Math.round(previous * factor * 100) / 100))
-      if (next === previous) return
-
-      const scrollRect = scroll.getBoundingClientRect()
-      const item = pageLayoutRef.current.items[pageIndexRef.current]
-      if (!item) return
-      const docX =
-        (scroll.scrollLeft + event.clientX - scrollRect.left - item.left) / previous
-      const docY =
-        (scroll.scrollTop + event.clientY - scrollRect.top - item.top) / previous
-
-      userZoomedRef.current = true
-      engine.setZoom(next)
-      setZoom(next)
-
-      const nextItem = buildPageLayout(pagesRef.current, next).items[pageIndexRef.current]
-      requestAnimationFrame(() => {
-        scroll.scrollLeft = Math.max(
-          0,
-          nextItem.left + docX * next - (event.clientX - scrollRect.left),
-        )
-        scroll.scrollTop = Math.max(
-          0,
-          nextItem.top + docY * next - (event.clientY - scrollRect.top),
-        )
-      })
+      moveView(point, point, Math.round(zoomRef.current * factor * 1000) / 1000)
     }
 
     scroll.addEventListener('wheel', onWheel, { passive: false })
@@ -532,21 +645,13 @@ export default function App() {
   function handleScroll() {
     const scroll = scrollRef.current
     if (!scroll) return
-    if (engineRef.current?.isInteracting()) return
+    engineRef.current?.updateViewport()
+    if (scroll.scrollTop === revealedTop.current || engineRef.current?.isInteracting()) return
+    revealedTop.current = undefined
 
     const layout = pageLayoutRef.current
     const center = scroll.scrollTop + scroll.clientHeight / 2
-    let best = pageIndexRef.current
-    let bestDistance = Infinity
-
-    layout.items.forEach((item, index) => {
-      const distance = Math.abs(item.top + item.height / 2 - center)
-      if (distance < bestDistance) {
-        bestDistance = distance
-        best = index
-      }
-    })
-
+    const best = nearestPage(layout.items, center)
     if (best !== pageIndexRef.current) goToPage(best)
   }
 
@@ -592,13 +697,17 @@ export default function App() {
     try {
       await backend()?.setSettings(next)
     } catch {
-      // 保存失败时保留内存中的配置
+      showNotice('设置只在本次运行中生效，请检查本机密钥存储权限')
     }
   }
 
   // ------------------------------------------------------------- 文档保存/打开
 
   async function saveDocument(saveAs = false): Promise<boolean> {
+    if (saving.current) return false
+    saving.current = true
+    const start = revision.current
+    const id = documentId.current
     try {
       flushCurrentPage()
       const usedPdfIds = new Set(
@@ -611,6 +720,7 @@ export default function App() {
         name: docNameRef.current,
         currentPage: pageIndexRef.current,
         orientation: orientationRef.current,
+        paper: paperRef.current,
         pages: pagesRef.current,
         pdfs,
       })
@@ -622,7 +732,7 @@ export default function App() {
           filePath: saveAs ? null : filePathRef.current,
           suggestedName: docNameRef.current,
         })
-        if (!result) return false
+        if (!result || documentId.current !== id) return false
         filePathRef.current = result.path
         const savedName = result.name.replace(/\.mnote$/i, '')
         setDocName(savedName)
@@ -643,6 +753,10 @@ export default function App() {
         window.setTimeout(() => URL.revokeObjectURL(url), 1000)
       }
 
+      if (revision.current !== start) {
+        showNotice('已保存上一版本，还有新修改待保存')
+        return false
+      }
       markSaved()
       showNotice('笔记已保存')
       return true
@@ -650,6 +764,8 @@ export default function App() {
       console.error('保存笔记失败', error)
       showNotice(`保存失败：${error instanceof Error ? error.message : String(error)}`)
       return false
+    } finally {
+      saving.current = false
     }
   }
 
@@ -661,9 +777,16 @@ export default function App() {
   }
 
   async function loadNotebook(data: Uint8Array, filePath: string | null) {
+    const id = documentId.current
+    const start = revision.current
     setImporting(true)
     try {
       const notebook = await unpackNotebook(data)
+      if (id !== documentId.current || start !== revision.current) {
+        notebook.pdfs.forEach(releasePdf)
+        return showNotice('当前笔记有新修改，请重新打开文件')
+      }
+      beginDocument(notebook.paper)
       pagesRef.current = notebook.pages
       pdfMapRef.current = new Map(notebook.pdfs.map((pdf) => [pdf.id, pdf] as const))
 
@@ -673,9 +796,7 @@ export default function App() {
       orientationRef.current = notebook.orientation
       userZoomedRef.current = false
       setPageIndex(notebook.currentPage)
-      setOrientation(notebook.orientation)
       setDocName(notebook.name)
-      setAttachments([])
       setView('editor')
       markSaved()
       setPageVersion((v) => v + 1)
@@ -735,15 +856,14 @@ export default function App() {
   }
 
   function enterHome() {
+    beginDocument('plain')
     const page = createPageForMode(orientationRef.current)
     pagesRef.current = [page]
-    pdfMapRef.current.clear()
     engineRef.current?.loadStrokes(page.strokes, page.width, page.height)
     filePathRef.current = null
     userZoomedRef.current = false
     setPageIndex(0)
     setDocName('未命名笔记')
-    setAttachments([])
     setLeaveOpen(false)
     markSaved()
     setPageVersion((v) => v + 1)
@@ -761,17 +881,15 @@ export default function App() {
   async function newDocument(mode: PaperMode = orientationRef.current) {
     if (!(await confirmDiscardIfNeeded())) return
 
+    beginDocument(readPaper(undefined, mode))
     const page = createPageForMode(mode)
     pagesRef.current = [page]
-    pdfMapRef.current.clear()
     engineRef.current?.loadStrokes(page.strokes, page.width, page.height)
     filePathRef.current = null
     orientationRef.current = mode
     userZoomedRef.current = false
     setPageIndex(0)
-    setOrientation(mode)
     setDocName('未命名笔记')
-    setAttachments([])
     setView('editor')
     markSaved()
     setPageVersion((v) => v + 1)
@@ -781,14 +899,16 @@ export default function App() {
   // --------------------------------------------------------------- PDF 导入
 
   async function importPdf(data: Uint8Array, name: string) {
+    const id = documentId.current
+    let source: PdfSource | undefined
     setImporting(true)
     try {
-      const source = await loadPdf(data, name)
-      pdfMapRef.current.set(source.id, source)
+      source = await loadPdf(data, name)
 
       const imported: PageData[] = []
       for (let pageNumber = 1; pageNumber <= source.document.numPages; pageNumber++) {
         const pageSize = await getPdfPageSize(source.document, pageNumber)
+        if (id !== documentId.current) return
         imported.push(
           createPage(pageSize.width, pageSize.height, {
             type: 'pdf',
@@ -799,18 +919,23 @@ export default function App() {
       }
 
       flushCurrentPage()
-      const pristine =
+      const fromHome = viewRef.current === 'home'
+      const pristine = fromHome || (
+        !dirtyRef.current && !filePathRef.current &&
         pagesRef.current.length === 1 &&
         pagesRef.current[0].strokes.length === 0 &&
-        !pagesRef.current[0].background
+        !pagesRef.current[0].background)
 
       let target: number
+      if (fromHome) beginDocument('plain')
+      else rememberEdit()
+      pdfMapRef.current.set(source.id, source)
+      source = undefined
       if (pristine) {
         pagesRef.current = imported
         target = 0
-        const mode = paperModeForPages(imported)
-        orientationRef.current = mode
-        setOrientation(mode)
+        orientationRef.current = paperModeForPages(imported)
+        setDocName(name.replace(/\.pdf$/i, ''))
       } else {
         target = pagesRef.current.length
         pagesRef.current.push(...imported)
@@ -820,7 +945,6 @@ export default function App() {
       engineRef.current?.loadStrokes(page.strokes, page.width, page.height)
       userZoomedRef.current = false
       setPageIndex(target)
-      setDocName(name.replace(/\.pdf$/i, ''))
       setView('editor')
       setPageVersion((v) => v + 1)
       markDirty()
@@ -830,11 +954,16 @@ export default function App() {
       console.error('PDF 导入失败', error)
       showNotice(`PDF 导入失败：${error instanceof Error ? error.message : String(error)}`)
     } finally {
+      if (source) releasePdf(source)
       setImporting(false)
     }
   }
 
   async function openPdf() {
+    if (viewRef.current === 'editor' && pagesRef.current[pageIndexRef.current].infinite) {
+      showNotice('请在笔记库或分页笔记中导入 PDF')
+      return
+    }
     const api = backend()
     if (!api) {
       fileInputRef.current?.click()
@@ -846,7 +975,7 @@ export default function App() {
       if (result) await importPdf(new Uint8Array(result.data), result.name)
     } catch (error) {
       console.error('打开 PDF 失败', error)
-      showNotice('无法打开 PDF 文件')
+      showNotice(error instanceof Error && error.message.includes('200 MB') ? 'PDF 文件不能超过 200 MB' : '无法打开 PDF 文件')
     }
   }
 
@@ -855,24 +984,20 @@ export default function App() {
   function goToPage(index: number, scrollTo = false) {
     if (index < 0 || index >= pagesRef.current.length) return
 
-    if (scrollTo) {
-      const scroll = scrollRef.current
-      const item = pageLayoutRef.current.items[index]
-      if (scroll && item) {
-        scroll.scrollTop = Math.max(0, item.top - 24)
-        scroll.scrollLeft = Math.max(0, item.left - 24)
-      }
-    }
+    if (scrollTo) requestReveal(index, true)
 
     if (index === pageIndexRef.current) return
-    flushCurrentPage()
+    // The engine writes through on every completed edit. Merely scrolling
+    // across a sheet must leave its PDF, ink and thumbnail identities intact.
     const page = pagesRef.current[index]
     engineRef.current?.loadStrokes(page.strokes, page.width, page.height)
     setPageIndex(index)
   }
 
   function addPage() {
+    if (viewRef.current !== 'editor' || pagesRef.current[pageIndexRef.current].infinite) return
     flushCurrentPage()
+    rememberEdit()
     pagesRef.current.push(createPageForMode(orientationRef.current))
     const index = pagesRef.current.length - 1
     const page = pagesRef.current[index]
@@ -888,6 +1013,7 @@ export default function App() {
     if (pages.length <= 1) return
 
     flushCurrentPage()
+    rememberEdit()
     const current = pageIndexRef.current
     pages.splice(index, 1)
 
@@ -908,7 +1034,19 @@ export default function App() {
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
       const target = event.target as HTMLElement | null
-      if (target?.closest('textarea, input, select, [contenteditable="true"]')) return
+      if (event.defaultPrevented || event.isComposing || settingsOpen || themeOpen || leaveOpen) return
+      if (viewRef.current === 'editor' && event.altKey && !event.ctrlKey && !event.metaKey) {
+        const destination = { Digit1: 'notes', Digit2: 'main', Digit3: 'side' } as const
+        const focus = destination[event.code as keyof typeof destination]
+        if (focus) {
+          event.preventDefault()
+          if (focus === 'notes' && !aiOpen) return
+          panorama.show(focus)
+          if (target?.closest('.chat-pane')) target.blur()
+          return
+        }
+      }
+      if (target?.closest('textarea, input:not(.view-slider), select, [contenteditable="true"]')) return
 
       if (viewRef.current === 'home') {
         if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'o') {
@@ -937,8 +1075,13 @@ export default function App() {
         }
         if (key === 'z' || key === 'y') {
           event.preventDefault()
-          if (key === 'y' || event.shiftKey) engineRef.current?.redo()
-          else engineRef.current?.undo()
+          restoreEdit(key === 'y' || event.shiftKey ? 'redo' : 'undo')
+          return
+        }
+        if (key === '=' || key === '+' || key === '-' || key === '0') {
+          event.preventDefault()
+          if (key === '0') fit(false)
+          else setManualZoom(zoomRef.current * (key === '-' ? 0.8 : 1.25))
           return
         }
         return
@@ -946,23 +1089,37 @@ export default function App() {
       if (event.altKey) return
 
       const key = event.key.toLowerCase()
-      if (key === 'p') setTool('pen')
-      else if (key === 'b') setTool('ballpoint')
-      else if (key === 'f') setTool('fountain')
-      else if (key === 'h') setTool('highlighter')
-      else if (key === 'e') setTool('eraser')
-      else if (key === 's') setTool('select')
-      else if (key === 'l') setTool('lasso')
+      const shortcuts: Record<string, Tool> = {
+        p: 'pen', b: 'ballpoint', f: 'fountain', h: 'highlighter', e: 'eraser', s: 'select', l: 'lasso',
+      }
+      if (!event.repeat && shortcuts[key]) chooseTool(shortcuts[key])
+      if (key === 'escape' && ['lasso', 'select'].includes(engineRef.current?.getTool() ?? '')) {
+        setTool(previousTool.current)
+      }
     }
 
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
-  }, [])
+  }, [aiOpen, settingsOpen, themeOpen, leaveOpen])
 
   const pageCount = pagesRef.current.length
   const currentPage = pagesRef.current[pageIndex] ?? pagesRef.current[0]
   const activeLayout = pageLayout.items[pageIndex] ?? pageLayout.items[0]
+  const { first, last } = nearbyPages(pageLayout.items, pageIndex, window.innerHeight + 320)
   const platform = backend()?.platform ?? 'browser'
+
+  // Zooming the sheet and sliding the strip never change the thumbnails.
+  const sidebar = useMemo(() => !currentInfinite && (
+    <PageSidebar pages={pagesRef.current} paper={paper} current={pageIndex}
+      hidden={!sidebarOpen} getPdf={getPdfForPage}
+      onSelect={index => {
+        if (aiOpen) panorama.show('notes')
+        goToPage(index, true)
+      }}
+      onAdd={addPage}
+      onDelete={deletePage}
+    />
+  ), [currentInfinite, pageVersion, pageIndex, paper, sidebarOpen, aiOpen])
 
   return (
     <div
@@ -977,47 +1134,31 @@ export default function App() {
         importing={importing}
         infinite={!!currentPage.infinite}
         sidebarOpen={sidebarOpen && !currentPage.infinite}
-        onToggleSidebar={() => setSidebarOpen((v) => !v)}
+        onToggleSidebar={() => {
+          if (!sidebarOpen && aiOpen) panorama.show('notes')
+          setSidebarOpen(v => !v)
+        }}
         onGoHome={goHome}
         onNewDocument={() => void newDocument()}
         onOpenDocument={() => void openDocument()}
         onSaveDocument={() => void saveDocument()}
         onOpenPdf={() => void openPdf()}
-        aiOpen={aiOpen}
-        onToggleAi={() => setAiOpen((v) => !v)}
-        onToggleFocus={currentPage.infinite ? () => setAiOpen(v => !v) : toggleFocus}
-        grid={grid}
-        onToggleGrid={() => setGrid(v => !v)}
-        onClear={() => {
-          if (window.confirm('清空本页的全部笔迹？可用撤销恢复。')) engineRef.current?.clear()
-        }}
-        onOpenSettings={() => setSettingsOpen(true)}
-        onOpenAppearance={() => setThemeOpen(true)}
-        debug={debug}
-        onToggleDebug={() => setDebug((v) => !v)}
-      />
-
-      <div className={`app-body ${view === 'home' ? 'is-hidden' : ''}`}>
-        {!currentPage.infinite && (
-          <PageSidebar
-            pages={pagesRef.current}
-            current={pageIndex}
-            version={sidebarOpen ? pageVersion : 0}
-            hidden={!sidebarOpen}
-            getPdf={getPdfForPage}
-            onSelect={(index) => goToPage(index, true)}
-            onAdd={addPage}
-            onDelete={deletePage}
-          />
-        )}
-
-        <main className={`workspace ${grid ? 'with-grid' : ''}`} ref={workspaceRef}>
+        panorama={panorama}
+        onToggleAi={toggleAi}
+        onToggleFocus={currentPage.infinite ? toggleAi : toggleFocus}
+        paper={paper}
+        onPaperChange={changePaper}
+        onFit={fit}
+        zoom={zoom}
+        onZoom={setManualZoom}
+        tools={
           <Toolbar
             tool={tool}
-            onToolChange={setTool}
+            onToolChange={chooseTool}
+            forSide={selectionTarget.current === 'side'}
             styles={toolStyles}
             onStyleChange={(name, patch) =>
-              setPrefs((prev) => ({
+              setPrefs(prev => ({
                 ...prev,
                 brushes: {
                   ...prev.brushes,
@@ -1030,17 +1171,31 @@ export default function App() {
             barrelEraser={barrelEraser}
             onBarrelEraserChange={setBarrelEraser}
             penOnly={prefs.penOnly}
-            onPenOnlyChange={(enabled) =>
-              setPrefs((prev) => (prev.penOnly === enabled ? prev : { ...prev, penOnly: enabled }))
-            }
-            onUndo={() => engineRef.current?.undo()}
-            onRedo={() => engineRef.current?.redo()}
+            onPenOnlyChange={enabled => setPrefs(prev => ({ ...prev, penOnly: enabled }))}
+            canUndo={!!history.current.undo.length}
+            canRedo={!!history.current.redo.length}
+            onUndo={() => restoreEdit('undo')}
+            onRedo={() => restoreEdit('redo')}
           />
+        }
+        onClear={() => {
+          if (window.confirm('清空本页的全部笔迹？可用撤销恢复。')) engineRef.current?.clear()
+        }}
+        onOpenSettings={view === 'editor' ? study.openSettings : () => setSettingsOpen(true)}
+        onOpenAppearance={() => setThemeOpen(true)}
+        debug={debug}
+        onToggleDebug={() => setDebug((v) => !v)}
+      />
 
+      <div className={`app-body ${view === 'home' ? 'is-hidden' : ''}`}>
+        {sidebar}
+
+        <PanoramaWorkspace view={panorama} main={study.main} side={study.side}>
+        <main className="workspace" ref={workspaceRef}>
           {currentPage.infinite ? (
             <div className="pages-scroll infinite-scroll" ref={scrollRef}>
               <div className="infinite-stage">
-                <div id="page" ref={pageRef} className="infinite">
+                <div id="page" ref={pageRef} className={`infinite paper-${paper}`}>
                   <canvas ref={committedRef} />
                   <canvas ref={liveRef} />
                   <canvas ref={overlayRef} className="overlay" />
@@ -1051,56 +1206,29 @@ export default function App() {
             <div className="pages-scroll" ref={scrollRef} onScroll={handleScroll}>
               <div
                 className="pages-stack"
-                style={{ width: pageLayout.width, height: pageLayout.height }}
+                style={{ width: pageLayout.width, height: pageLayout.height, '--page-zoom': zoom } as React.CSSProperties}
               >
-                {pagesRef.current.map((page, index) => {
-                  const item = pageLayout.items[index]
-                  if (!item) return null
+                {pagesRef.current.slice(first, last + 1).map((page, row) => {
+                  const index = first + row
                   return (
-                    <div
+                    <PageSheet
                       key={page.id}
-                      className={`page-sheet ${page.infinite ? 'infinite' : ''} ${page.background ? '' : 'blank'}`}
-                      style={{
-                        top: item.top,
-                        left: item.left,
-                        width: item.width,
-                        height: item.height,
-                        backgroundSize: `${20 * zoom}px ${20 * zoom}px`,
-                      }}
-                    >
-                      {index !== pageIndex && (
-                        <PagePreview
-                          page={page}
-                          pdf={getPdfForPage(page)}
-                          zoom={zoom}
-                          version={pageVersion}
-                          scrollRoot={scrollRef}
-                        />
-                      )}
-                    </div>
+                      index={index}
+                      frame={pageLayout.items[index]}
+                      active={index === pageIndex}
+                      page={page}
+                      paper={paper}
+                      pdf={getPdfForPage(page)}
+                      zoom={zoom}
+                    />
                   )
                 })}
 
                 <div
                   id="page"
                   ref={pageRef}
-                  className={currentPage.background ? '' : 'blank'}
-                  style={{
-                    backgroundSize: `${20 * zoom}px ${20 * zoom}px`,
-                    top: activeLayout.top,
-                    left: activeLayout.left,
-                    width: activeLayout.width,
-                    height: activeLayout.height,
-                  }}
+                  style={activeLayout}
                 >
-                  {currentPage.background?.type === 'pdf' && (
-                    <PdfBackground
-                      key={currentPage.id}
-                      page={currentPage}
-                      pdf={getPdfForPage(currentPage)}
-                      zoom={zoom}
-                    />
-                  )}
                   <canvas ref={committedRef} />
                   <canvas ref={liveRef} />
                   <canvas ref={overlayRef} className="overlay" />
@@ -1115,7 +1243,7 @@ export default function App() {
                       10,
                   }}
                   onClick={addPage}
-                  title="在当前页面后添加一页"
+                  title="在笔记末尾添加一页"
                 >
                   <Plus size={16} />
                   添加页面
@@ -1124,6 +1252,7 @@ export default function App() {
             </div>
           )}
 
+          <div className="pull-hint" hidden />
           <div className="statusbar">
             {!currentPage.infinite && (
               <div className="page-nav">
@@ -1147,44 +1276,25 @@ export default function App() {
               </div>
             )}
             <div className="zoom-controls">
-              <button title="缩小" onClick={() => setManualZoom(zoom - 0.1)}>
+              <button title="缩小" disabled={zoom <= MIN_ZOOM} onClick={() => setManualZoom(zoom / 1.25)}>
                 <ZoomOut size={14} />
               </button>
               <button
                 className="zoom-value"
                 title="Ctrl+滚轮缩放 · 点击适应工作区宽度"
-                onClick={() => {
-                  userZoomedRef.current = false
-                  fitWorkspace()
-                  requestReveal(
-                    pageIndexRef.current,
-                    pagesRef.current[pageIndexRef.current]?.infinite,
-                  )
-                }}
+                onClick={() => fit(false)}
               >
                 {Math.round(zoom * 100)}%
               </button>
-              <button title="放大" onClick={() => setManualZoom(zoom + 0.1)}>
+              <button title="放大" disabled={zoom >= MAX_ZOOM} onClick={() => setManualZoom(zoom * 1.25)}>
                 <ZoomIn size={14} />
               </button>
             </div>
           </div>
 
           {debug && <Hud stats={stats} />}
-          {notice && <div className="toast">{notice}</div>}
         </main>
-
-        <AiPanel
-          visible={aiOpen}
-          settings={settings}
-          attachments={attachments}
-          onRemoveAttachment={(id) =>
-            setAttachments((prev) => prev.filter((a) => a.id !== id))
-          }
-          onClearAttachments={() => setAttachments([])}
-          onOpenSettings={() => setSettingsOpen(true)}
-          onClose={() => setAiOpen(false)}
-        />
+        </PanoramaWorkspace>
       </div>
 
       {view === 'home' && (
@@ -1237,6 +1347,7 @@ export default function App() {
         }}
       />
 
+      {notice && <div className="toast" role="status">{notice}</div>}
       <Presence open={settingsOpen} duration={prefs.animations ? 180 : 0}>
         <SettingsDialog
           initial={settings}

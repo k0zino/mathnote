@@ -5,14 +5,17 @@ import UIKit
 /// Uses the same shared-core geometry as the live canvas, rendered through Core Graphics.
 struct InkThumbnailView: UIViewRepresentable {
     let page: NotePage
+    let paper: Paper
 
     func makeUIView(context: Context) -> InkThumbnailUIView {
         let view = InkThumbnailUIView()
         view.page = page
+        view.paper = paper
         return view
     }
 
     func updateUIView(_ uiView: InkThumbnailUIView, context: Context) {
+        uiView.paper = paper
         if uiView.page != page {
             uiView.page = page
         }
@@ -20,6 +23,9 @@ struct InkThumbnailView: UIViewRepresentable {
 }
 
 final class InkThumbnailUIView: UIView {
+    var paper: Paper = .plain {
+        didSet { if paper != oldValue { setNeedsDisplay() } }
+    }
     var page = NotePage.blank() {
         didSet {
             if page != oldValue { setNeedsDisplay() }
@@ -51,8 +57,12 @@ final class InkThumbnailUIView: UIView {
         ctx.translateBy(x: offsetX, y: offsetY)
         ctx.scaleBy(x: scale, y: scale)
         ctx.clip(to: CGRect(x: 0, y: 0, width: pageWidth, height: pageHeight))
-        ctx.setFillColor(UIColor.white.cgColor)
-        ctx.fill(CGRect(x: 0, y: 0, width: pageWidth, height: pageHeight))
+        let size = CGSize(width: pageWidth, height: pageHeight)
+        if let pdf = page.pdf.flatMap(PDFPaper.page) {
+            PDFPaper.draw(pdf, in: ctx, size: size)
+        } else {
+            paper.draw(in: ctx, size: size, scale: scale, preview: true)
+        }
         InkRenderer.drawPage(page, in: ctx, sizeBoost: boost)
         ctx.restoreGState()
     }

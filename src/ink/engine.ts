@@ -1,6 +1,7 @@
 import { isWritingTool } from './types'
 import type { Point, Rect, Selection, Stroke, StrokeTool, Tool } from './types'
-import { drawStroke, pressureToWidth, stampSegment, strokeHit, styleFor } from './render'
+import { drawStroke, drawStrokesRegion, pressureToWidth, stampSegment, strokeHit, styleFor } from './render'
+import { clampZoom, contains, documentRect, rasterScale, visibleRect } from './viewport'
 import { cloneToolStyles, type ToolStyle } from './brushes'
 
 export type { ToolStyle } from './brushes'
@@ -16,6 +17,7 @@ export interface Stats {
 
 export interface InkElements {
   page: HTMLElement
+  viewport?: HTMLElement
   committed: HTMLCanvasElement
   live: HTMLCanvasElement
   overlay: HTMLCanvasElement
@@ -28,10 +30,24 @@ export const PAGE_HEIGHT = 1160
 const clamp = (v: number, a: number, b: number) => Math.min(b, Math.max(a, v))
 const TAU = Math.PI * 2
 
-const SELECT_PADDING = 14
+/** A straight diagonal selects two corners. A loop keeps its exact outline. */
+export function isBoxSelection(points: readonly Point[]): boolean {
+  if (points.length < 2) return false
+  const first = points[0]
+  const last = points[points.length - 1]
+  const dx = last.x - first.x
+  const dy = last.y - first.y
+  const span = Math.hypot(dx, dy)
+  const tolerance = span * Math.max(3, span * 0.045)
+  return span > 12 && points.every(p =>
+    Math.abs((p.x - first.x) * dy - (p.y - first.y) * dx) < tolerance)
+}
 
 export class InkEngine {
   private readonly page: HTMLElement
+  private readonly viewport?: HTMLElement
+  private surface: Rect = { x: 0, y: 0, w: 0, h: 0 }
+  private density = 1
   private readonly committed: HTMLCanvasElement
   private readonly live: HTMLCanvasElement
   private readonly overlay: HTMLCanvasElement
@@ -61,6 +77,7 @@ export class InkEngine {
   private drawing = false
   private current: Stroke | null = null
   private activePointer: number | null = null
+  private activeType = ''
 
   private selecting = false
   private selectionMode: 'rect' | 'lasso' = 'rect'
@@ -69,7 +86,7 @@ export class InkEngine {
   private lassoPoints: Point[] = []
 
   private erasing = false
-  private eraseUndoPushed = false
+  private beforeErase: Stroke[] | null = null
 
   /** Chromium 支持 pointerrawupdate，能拿到更早、更密的原始事件 */
   private readonly hasRaw: boolean
@@ -80,13 +97,17 @@ export class InkEngine {
   private lastPressure = 0
   private statsTimer = 0
   private started = false
+  private statsFrame = 0
 
   onSelection: ((selection: Selection) => void) | null = null
   onStats: ((stats: Stats) => void) | null = null
   onChange: (() => void) | null = null
+  /** A notebook can supply its own history spanning ink, page edits and imports. */
+  onBeforeEdit: (() => void) | null = null
 
   constructor(elements: InkElements) {
     this.page = elements.page
+    this.viewport = elements.viewport
     this.committed = elements.committed
     this.live = elements.live
     this.overlay = elements.overlay
@@ -111,11 +132,13 @@ export class InkEngine {
     this.resize()
 
     const page = this.page
-    page.addEventListener('pointerdown', this.onDown)
+    page.addEventListener('pointerdown', this.pointerDown)
     page.addEventListener('pointermove', this.onMove)
     page.addEventListener('pointerup', this.onUp)
-    page.addEventListener('pointercancel', this.onUp)
-    page.addEventListener('contextmenu', (e) => e.preventDefault())
+    page.addEventListener('pointercancel', this.onCancel)
+    page.addEventListener('lostpointercapture', this.onCancel)
+    page.addEventListener('contextmenu', this.preventMenu)
+    window.addEventListener('blur', this.cancelGesture)
 
     if (this.hasRaw) {
       page.addEventListener('pointerrawupdate' as never, this.onRaw as EventListener)
@@ -123,69 +146,90 @@ export class InkEngine {
 
     const tick = () => {
       this.frameCount++
-      requestAnimationFrame(tick)
+      this.statsFrame = requestAnimationFrame(tick)
     }
-    requestAnimationFrame(tick)
+    this.statsFrame = requestAnimationFrame(tick)
 
     this.statsTimer = window.setInterval(() => this.flushStats(), 500)
   }
 
   dispose(): void {
+    this.started = false
+    this.cancelGesture()
+    cancelAnimationFrame(this.statsFrame)
     window.clearInterval(this.statsTimer)
     const page = this.page
-    page.removeEventListener('pointerdown', this.onDown)
+    page.removeEventListener('pointerdown', this.pointerDown)
     page.removeEventListener('pointermove', this.onMove)
     page.removeEventListener('pointerup', this.onUp)
-    page.removeEventListener('pointercancel', this.onUp)
+    page.removeEventListener('pointercancel', this.onCancel)
+    page.removeEventListener('lostpointercapture', this.onCancel)
+    page.removeEventListener('contextmenu', this.preventMenu)
+    window.removeEventListener('blur', this.cancelGesture)
     if (this.hasRaw) {
       page.removeEventListener('pointerrawupdate' as never, this.onRaw as EventListener)
     }
   }
 
   resize(): void {
-    const dpr = window.devicePixelRatio || 1
+    if (!this.infinite) {
+      this.page.style.width = `${this.baseWidth * this.zoom}px`
+      this.page.style.height = `${this.baseHeight * this.zoom}px`
+    }
+    this.updateViewport(true)
+  }
 
+  /** Keep a small buffer around the view so a short scroll can reuse all
+   * three layers. Pointer coordinates always remain relative to the page. */
+  updateViewport(force = false): void {
+    const root = this.viewport
+    let area: Rect = { x: 0, y: 0, w: this.baseWidth * this.zoom, h: this.baseHeight * this.zoom }
     if (this.infinite) {
-      const cssW = Math.max(1, this.page.clientWidth)
-      const cssH = Math.max(1, this.page.clientHeight)
-
-      for (const canvas of [this.committed, this.live, this.overlay]) {
-        canvas.width = Math.max(1, Math.round(cssW * dpr))
-        canvas.height = Math.max(1, Math.round(cssH * dpr))
-      }
-
-      this.applyTransform(dpr)
-      this.clearLive()
-      this.clearOverlay()
-      this.redrawAll()
-      this.updateGrid()
-      return
+      area.w = Math.max(1, this.page.clientWidth)
+      area.h = Math.max(1, this.page.clientHeight)
+    } else if (root) {
+      const page = this.page.getBoundingClientRect()
+      const frame = root.getBoundingClientRect()
+      area.x = page.left - frame.left
+      area.y = page.top - frame.top
+      const visible = visibleRect(area, root.clientWidth, root.clientHeight)
+      if (!force && (!visible || contains(this.surface, visible))) return
+      area = visibleRect(area, root.clientWidth, root.clientHeight, 96) ?? { x: 0, y: 0, w: 1, h: 1 }
     }
 
-    const cssW = this.baseWidth * this.zoom
-    const cssH = this.baseHeight * this.zoom
-
-    this.page.style.width = `${cssW}px`
-    this.page.style.height = `${cssH}px`
-
+    this.surface = area
+    this.density = rasterScale(area, window.devicePixelRatio || 1)
+    const w = Math.max(1, Math.round(area.w * this.density))
+    const h = Math.max(1, Math.round(area.h * this.density))
     for (const canvas of [this.committed, this.live, this.overlay]) {
-      canvas.width = Math.max(1, Math.round(cssW * dpr))
-      canvas.height = Math.max(1, Math.round(cssH * dpr))
+      if (canvas.width !== w) canvas.width = w
+      if (canvas.height !== h) canvas.height = h
+      if (canvas.style) {
+        canvas.style.left = `${area.x}px`
+        canvas.style.top = `${area.y}px`
+        canvas.style.width = `${area.w}px`
+        canvas.style.height = `${area.h}px`
+      }
     }
 
-    this.applyTransform(dpr)
+    this.applyTransform()
     this.clearLive()
     this.clearOverlay()
     this.redrawAll()
+    if (this.drawing) this.renderLiveStroke()
+    if (this.selecting) this.drawSelection()
+    this.updateGrid()
   }
 
-  private applyTransform(dpr = window.devicePixelRatio || 1): void {
-    const scale = this.zoom * dpr
-    const offsetX = this.infinite ? -this.cameraX * scale : 0
-    const offsetY = this.infinite ? -this.cameraY * scale : 0
+  private applyTransform(): void {
+    // Use the rounded backing dimensions, including at fractional zoom.
+    const sx = this.committed.width / this.surface.w
+    const sy = this.committed.height / this.surface.h
+    const x = this.infinite ? this.cameraX * this.zoom : this.surface.x
+    const y = this.infinite ? this.cameraY * this.zoom : this.surface.y
 
     for (const ctx of [this.committedCtx, this.liveCtx, this.overlayCtx]) {
-      ctx.setTransform(scale, 0, 0, scale, offsetX, offsetY)
+      ctx.setTransform(this.zoom * sx, 0, 0, this.zoom * sy, -x * sx, -y * sy)
       ctx.lineCap = 'round'
       ctx.lineJoin = 'round'
     }
@@ -193,8 +237,7 @@ export class InkEngine {
 
   private updateGrid(): void {
     if (!this.infinite) return
-    const size = 24 * this.zoom
-    this.page.style.backgroundSize = `${size}px ${size}px`
+    this.page.style.setProperty('--page-zoom', String(this.zoom))
     this.page.style.backgroundPosition = `${-this.cameraX * this.zoom}px ${
       -this.cameraY * this.zoom
     }px`
@@ -225,7 +268,7 @@ export class InkEngine {
   }
 
   zoomAt(clientX: number, clientY: number, zoom: number): void {
-    const next = clamp(zoom, 0.2, 3)
+    const next = clampZoom(zoom)
     if (!this.infinite) {
       this.setZoom(next)
       return
@@ -247,6 +290,14 @@ export class InkEngine {
     if (!this.infinite) return
     this.zoom = 1
     this.centerContent()
+  }
+
+  revealRegion(region: Rect): void {
+    if (!this.infinite) return
+    this.cancelGesture()
+    const x = (region.x + region.w / 2 - this.cameraX) * this.zoom - this.page.clientWidth / 2
+    const y = (region.y + region.h / 2 - this.cameraY) * this.zoom - this.page.clientHeight / 2
+    this.panBy(x, y)
   }
 
   private centerContent(): void {
@@ -282,7 +333,7 @@ export class InkEngine {
   }
 
   setZoom(zoom: number): void {
-    const next = clamp(zoom, 0.2, 3)
+    const next = clampZoom(zoom)
     if (next === this.zoom) return
     this.zoom = next
     this.resize()
@@ -336,17 +387,30 @@ export class InkEngine {
   }
 
   setPenOnly(enabled: boolean): void {
+    if (enabled && this.activeType !== 'pen' && this.activeType !== 'eraser') this.cancelGesture()
     this.penOnly = enabled
   }
 
+  touchMode(): 'ignore' | 'navigate' | 'ink' {
+    if (this.activeType === 'pen' || this.activeType === 'eraser' ||
+        this.activeType === 'mouse' || performance.now() - this.lastPenTs < 320) return 'ignore'
+    return this.penOnly && !this.selectionTool ? 'navigate' : 'ink'
+  }
+
+  private get selectionTool() {
+    return this.tool === 'select' || this.tool === 'lasso'
+  }
+
   getStrokes(): readonly Stroke[] {
-    return this.strokes
+    // A finger might still become a pinch, or the OS may reject a palm.
+    return this.beforeErase ?? this.strokes
   }
 
   loadStrokes(
     strokes: readonly Stroke[],
     width = this.baseWidth,
     height = this.baseHeight,
+    preserveCamera = false,
   ): void {
     this.cancelGesture()
     this.baseWidth = width
@@ -355,10 +419,11 @@ export class InkEngine {
     this.undoStack = []
     this.redoStack = []
     this.resize()
-    if (this.infinite) this.centerContent()
+    if (this.infinite && !preserveCamera) this.centerContent()
   }
 
   undo(): void {
+    this.cancelGesture()
     const prev = this.undoStack.pop()
     if (!prev) return
     this.redoStack.push(this.strokes.slice())
@@ -368,6 +433,7 @@ export class InkEngine {
   }
 
   redo(): void {
+    this.cancelGesture()
     const next = this.redoStack.pop()
     if (!next) return
     this.undoStack.push(this.strokes.slice())
@@ -377,6 +443,7 @@ export class InkEngine {
   }
 
   clear(): void {
+    this.cancelGesture()
     if (this.strokes.length === 0) return
     this.pushUndo()
     this.strokes = []
@@ -390,20 +457,24 @@ export class InkEngine {
 
   // ---------------------------------------------------------------- pointer
 
-  private readonly onDown = (e: PointerEvent): void => {
+  private readonly preventMenu = (event: MouseEvent): void => event.preventDefault()
+
+  readonly pointerDown = (e: PointerEvent): void => {
     if (!this.accept(e)) return
     if (e.pointerType === 'pen' || e.pointerType === 'eraser') {
+      if (this.activeType === 'touch') this.cancelGesture()
       this.lastPenTs = performance.now()
     }
+    if (this.activePointer !== null) return
 
     const pt = this.toPoint(e, true)
     this.page.setPointerCapture(e.pointerId)
     this.activePointer = e.pointerId
+    this.activeType = e.pointerType
 
     // 数位笔橡皮端 / 橡皮按钮：临时擦除，不改变当前工具
     if (this.isEraserEvent(e)) {
       this.erasing = true
-      this.eraseUndoPushed = false
       this.eraseAt(pt.x, pt.y)
       return
     }
@@ -429,7 +500,7 @@ export class InkEngine {
       return
     }
 
-    if (this.tool === 'select' || this.tool === 'lasso') {
+    if (this.selectionTool) {
       this.selecting = true
       this.selectionMode = this.tool === 'lasso' ? 'lasso' : 'rect'
       this.selStart = { x: pt.x, y: pt.y }
@@ -440,7 +511,6 @@ export class InkEngine {
     }
 
     this.erasing = true
-    this.eraseUndoPushed = false
     this.eraseAt(pt.x, pt.y)
   }
 
@@ -455,6 +525,14 @@ export class InkEngine {
 
   private handleMove(e: PointerEvent): void {
     if (e.pointerId !== this.activePointer) return
+    if (e.pointerType === 'pen') this.lastPenTs = performance.now()
+
+    if (this.drawing && this.isEraserEvent(e)) {
+      this.drawing = false
+      this.current = null
+      this.clearLive()
+      this.erasing = true
+    }
 
     if (this.drawing) {
       for (const ev of this.coalesce(e)) this.extend(ev)
@@ -476,11 +554,25 @@ export class InkEngine {
   private readonly onUp = (e: PointerEvent): void => {
     if (e.pointerId !== this.activePointer) return
 
-    if (this.drawing) this.finishStroke()
-    else if (this.selecting) this.finishSelection()
-    else if (this.erasing) this.erasing = false
+    if (this.activeType === 'pen' || this.activeType === 'eraser') this.lastPenTs = performance.now()
+    if (this.drawing) {
+      this.extend(e)
+      this.finishStroke()
+    } else if (this.selecting) {
+      if (this.selectionMode === 'lasso') this.updateLasso(e)
+      else this.updateSelection(e)
+      this.finishSelection()
+    } else if (this.erasing) {
+      this.erasing = false
+      if (this.beforeErase) {
+        this.pushUndo(this.beforeErase)
+        this.beforeErase = null
+        this.notifyChange()
+      }
+    }
 
     this.activePointer = null
+    this.activeType = ''
     try {
       this.page.releasePointerCapture(e.pointerId)
     } catch {
@@ -488,22 +580,33 @@ export class InkEngine {
     }
   }
 
-  private cancelGesture(): void {
+  private readonly onCancel = (event: PointerEvent): void => {
+    if (event.pointerId === this.activePointer) this.cancelGesture()
+  }
+
+  readonly cancelGesture = (): void => {
+    if (this.activeType === 'pen' || this.activeType === 'eraser') this.lastPenTs = performance.now()
     if (this.drawing) {
       this.drawing = false
       this.current = null
       this.clearLive()
     }
+    if (this.beforeErase) {
+      this.strokes = this.beforeErase
+      this.beforeErase = null
+      this.redrawAll()
+    }
     this.selecting = false
+    this.selRect = null
     this.erasing = false
     this.activePointer = null
+    this.activeType = ''
     this.lassoPoints = []
     this.clearOverlay()
   }
 
   private accept(e: PointerEvent): boolean {
-    // 手掌 / 触摸屏一律忽略（后续可以做成「触摸只用于滚动」）
-    if (e.pointerType === 'touch') return false
+    if (e.pointerType === 'touch') return this.touchMode() === 'ink'
 
     if (e.pointerType === 'mouse') {
       if (e.button !== 0) return false
@@ -516,7 +619,7 @@ export class InkEngine {
       return false
     }
 
-    if (this.penOnly && e.pointerType !== 'pen' && e.pointerType !== 'eraser') {
+    if (this.penOnly && !this.selectionTool && e.pointerType !== 'pen' && e.pointerType !== 'eraser') {
       return false
     }
     return true
@@ -527,7 +630,7 @@ export class InkEngine {
     if (e.pointerType === 'eraser') return true
     if (e.pointerType !== 'pen') return false
     if (e.button === 5 || (e.buttons & 32) !== 0) return true
-    return this.barrelEraser && e.button === 2
+    return this.barrelEraser && (e.button === 2 || (e.buttons & 2) !== 0)
   }
 
   private coalesce(e: PointerEvent): PointerEvent[] {
@@ -540,12 +643,13 @@ export class InkEngine {
     const rect = this.page.getBoundingClientRect()
     let p: number
 
-    if (e.pointerType === 'mouse') {
+    if (e.pointerType === 'mouse' || e.pointerType === 'touch') {
       p = 0.5
     } else {
       p = clamp(e.pressure, 0.05, 1)
       // 很多数位板落笔第一帧压力为 0，直接用会起笔成一个尖
-      if (first && p < 0.25) p = 0.25
+      if (e.type === 'pointerup') p = this.current?.points.at(-1)?.p ?? 0.5
+      else if (first && p < 0.25) p = 0.25
     }
 
     return {
@@ -636,8 +740,12 @@ export class InkEngine {
       if (point.y > maxY) maxY = point.y
     }
 
-    this.selRect = { x: minX, y: minY, w: maxX - minX, h: maxY - minY }
-    this.drawSelection()
+    if (isBoxSelection(this.lassoPoints)) {
+      this.updateSelection(e)
+    } else {
+      this.selRect = { x: minX, y: minY, w: maxX - minX, h: maxY - minY }
+      this.drawSelection()
+    }
   }
 
   private drawSelection(): void {
@@ -652,14 +760,14 @@ export class InkEngine {
     ctx.strokeStyle = this.accentColor
     ctx.lineWidth = 1.2 / this.zoom
 
-    if (this.selectionMode === 'lasso' && this.lassoPoints.length > 1) {
+    if (this.selectionMode === 'lasso' && this.lassoPoints.length > 1 && !isBoxSelection(this.lassoPoints)) {
       ctx.beginPath()
       ctx.moveTo(this.lassoPoints[0].x, this.lassoPoints[0].y)
       for (let i = 1; i < this.lassoPoints.length; i++) {
         ctx.lineTo(this.lassoPoints[i].x, this.lassoPoints[i].y)
       }
       ctx.closePath()
-      ctx.fill()
+      ctx.fill('evenodd')
       ctx.globalAlpha = 1
       ctx.stroke()
     } else {
@@ -674,7 +782,7 @@ export class InkEngine {
   private finishSelection(): void {
     const rect = this.selRect
     const polygon =
-      this.selectionMode === 'lasso' && this.lassoPoints.length > 2
+      this.selectionMode === 'lasso' && this.lassoPoints.length > 2 && !isBoxSelection(this.lassoPoints)
         ? this.lassoPoints.slice()
         : undefined
 
@@ -687,14 +795,11 @@ export class InkEngine {
     const right = rect.x + rect.w
     const bottom = rect.y + rect.h
     // 页面边缘处分别裁剪左右/上下，避免只裁掉左边距却把右边距加宽导致选区整体偏移
-    const x = this.infinite ? rect.x - SELECT_PADDING : Math.max(0, rect.x - SELECT_PADDING)
-    const y = this.infinite ? rect.y - SELECT_PADDING : Math.max(0, rect.y - SELECT_PADDING)
-    const x2 = this.infinite
-      ? right + SELECT_PADDING
-      : Math.min(this.baseWidth, right + SELECT_PADDING)
-    const y2 = this.infinite
-      ? bottom + SELECT_PADDING
-      : Math.min(this.baseHeight, bottom + SELECT_PADDING)
+    const x = this.infinite ? rect.x : Math.max(0, rect.x)
+    const y = this.infinite ? rect.y : Math.max(0, rect.y)
+    const x2 = this.infinite ? right : Math.min(this.baseWidth, right)
+    const y2 = this.infinite ? bottom : Math.min(this.baseHeight, bottom)
+    if (x2 - x < 4 || y2 - y < 4) return
 
     this.onSelection?.({ rect: { x, y, w: x2 - x, h: y2 - y }, polygon })
   }
@@ -705,20 +810,20 @@ export class InkEngine {
     const index = this.strokes.findIndex((s) => strokeHit(s, x, y, this.eraserRadius))
     if (index < 0) return
 
-    if (!this.eraseUndoPushed) {
-      this.pushUndo()
-      this.eraseUndoPushed = true
-    }
+    this.beforeErase ??= this.strokes.slice()
     this.strokes.splice(index, 1)
     this.redrawAll()
-    this.notifyChange()
   }
 
   // ---------------------------------------------------------------- drawing
 
-  private pushUndo(): void {
+  private pushUndo(previous = this.strokes): void {
+    if (this.onBeforeEdit) {
+      this.onBeforeEdit()
+      return
+    }
     this.redoStack = []
-    this.undoStack.push(this.strokes.slice())
+    this.undoStack.push(previous.slice())
     if (this.undoStack.length > 120) this.undoStack.shift()
   }
 
@@ -729,9 +834,12 @@ export class InkEngine {
     ctx.clearRect(0, 0, this.committed.width, this.committed.height)
     ctx.restore()
 
-    for (const stroke of this.strokes) {
-      drawStroke(ctx, stroke)
+    const region = documentRect(this.surface, this.zoom)
+    if (this.infinite) {
+      region.x = this.cameraX
+      region.y = this.cameraY
     }
+    drawStrokesRegion(ctx, this.strokes, region)
   }
 
   private clearLive(): void {

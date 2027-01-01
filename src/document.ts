@@ -1,7 +1,6 @@
 import { strFromU8, strToU8, unzipSync, zipSync } from 'fflate'
-import type { PaperMode, PageData } from './notebook'
-import { paperModeForPages } from './notebook'
-import { loadPdf, type PdfSource } from './pdf'
+import { paperModeForPages, readPaper, type Paper, type PaperMode, type PageData } from './notebook'
+import { loadPdf, releasePdf, type PdfSource } from './pdf'
 
 const FORMAT_VERSION = 1
 const DOCUMENT_ENTRY = 'doc.json'
@@ -17,6 +16,7 @@ interface NotebookManifest {
   name: string
   currentPage: number
   orientation?: PaperMode
+  paper?: Paper
   pages: PageData[]
   pdfs: PdfManifestEntry[]
 }
@@ -25,6 +25,7 @@ export interface PackNotebookInput {
   name: string
   currentPage: number
   orientation: PaperMode
+  paper?: Paper
   pages: PageData[]
   pdfs: PdfSource[]
 }
@@ -33,6 +34,7 @@ export interface UnpackedNotebook {
   name: string
   currentPage: number
   orientation: PaperMode
+  paper: Paper
   pages: PageData[]
   pdfs: PdfSource[]
 }
@@ -43,6 +45,7 @@ export function packNotebook(input: PackNotebookInput): Uint8Array {
     name: input.name,
     currentPage: input.currentPage,
     orientation: input.orientation,
+    paper: readPaper(input.paper, input.orientation),
     pages: input.pages,
     pdfs: input.pdfs.map((pdf) => ({
       id: pdf.id,
@@ -75,7 +78,7 @@ export async function unpackNotebook(data: Uint8Array): Promise<UnpackedNotebook
   }
 
   const pages = manifest.pages.map((page, index) => {
-    if (!Number.isFinite(page.width) || !Number.isFinite(page.height)) {
+    if (!Number.isFinite(page.width) || !Number.isFinite(page.height) || page.width <= 0 || page.height <= 0) {
       throw new Error(`第 ${index + 1} 页尺寸无效`)
     }
     if (!Array.isArray(page.strokes)) {
@@ -85,21 +88,34 @@ export async function unpackNotebook(data: Uint8Array): Promise<UnpackedNotebook
   })
 
   const pdfs: PdfSource[] = []
-  for (const entry of manifest.pdfs ?? []) {
-    const bytes = entries[entry.entry]
-    if (!bytes) continue
-    pdfs.push(await loadPdf(bytes, entry.name, entry.id))
+  try {
+    for (const entry of manifest.pdfs ?? []) {
+      const bytes = entries[entry.entry]
+      if (!bytes) throw new Error('笔记里缺少 PDF 原件')
+      pdfs.push(await loadPdf(bytes, entry.name, entry.id))
+    }
+    const sources = new Map(pdfs.map(pdf => [pdf.id, pdf]))
+    for (const { background } of pages) {
+      if (!background) continue
+      const pdf = sources.get(background.pdfId)
+      if (!pdf || !Number.isInteger(background.pageNumber) ||
+          background.pageNumber < 1 || background.pageNumber > pdf.document.numPages) {
+        throw new Error('笔记引用的 PDF 页面无效')
+      }
+    }
+  } catch (error) {
+    pdfs.forEach(releasePdf)
+    throw error
   }
 
+  const orientation = manifest.orientation === 'landscape' || manifest.orientation === 'portrait' ||
+    manifest.orientation === 'infinite' ? manifest.orientation : paperModeForPages(pages)
   return {
     name: manifest.name || '未命名笔记',
-    currentPage: Math.min(Math.max(0, manifest.currentPage || 0), pages.length - 1),
-    orientation:
-      manifest.orientation === 'landscape' ||
-      manifest.orientation === 'portrait' ||
-      manifest.orientation === 'infinite'
-        ? manifest.orientation
-        : paperModeForPages(pages),
+    currentPage: Number.isInteger(manifest.currentPage)
+      ? Math.min(Math.max(0, manifest.currentPage), pages.length - 1) : 0,
+    orientation,
+    paper: readPaper(manifest.paper, orientation),
     pages,
     pdfs,
   }

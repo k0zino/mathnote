@@ -1,11 +1,6 @@
 // Host-side sanity test for the Foundation-only model layer (no simulator required):
 //
-//   cd ios && mkdir -p /Volumes/data/toolchains/ios/tmp && \
-//     cp Tests/ModelHostTest.swift /Volumes/data/toolchains/ios/tmp/main.swift && \
-//     DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer xcrun swiftc -swift-version 5 \
-//     MathNote/Model/InkModels.swift MathNote/Model/InkColor.swift MathNote/Model/NotebookStore.swift \
-//     MathNote/Model/NotebookController.swift /Volumes/data/toolchains/ios/tmp/main.swift \
-//     -o /Volumes/data/toolchains/ios/bin/model_host_test && /Volumes/data/toolchains/ios/bin/model_host_test
+//   bash ios/Tests/run.sh
 import Foundation
 
 var failures = 0
@@ -16,6 +11,30 @@ func check(_ condition: @autoclosure () -> Bool, _ message: String, line: Int = 
     }
 }
 func section(_ name: String) { print("• \(name)") }
+
+section("panorama and full-width reading")
+for width: CGFloat in [392, 740, 820, 920, 1138, 1280, 1600] {
+    var state = Panorama()
+    state.show(.notes)
+    let start = PaneLayout(width: width, state: state)
+    state.resize(start, first: true, delta: width)
+    let full = PaneLayout(width: width, state: state)
+    check(abs(full.note - width) < 0.001, "notes can expand to full width")
+    check(full.main >= 279.99 && abs(full.side - start.side) < 0.001, "both chats remain readable")
+    check(full.offset == 0, "dragging doesn't move the camera")
+    state.resize(full, first: true, delta: start.note - width)
+    let restored = PaneLayout(width: width, state: state)
+    check(abs(restored.main - start.main) < 0.001, "pull the chat back into view")
+    state.fit = true
+    let fit = PaneLayout(width: width, state: state)
+    check(fit.fitted == (width >= 920), "three-pane fit is conditional")
+    for value: CGFloat in [0, 0.25, 0.5, 0.704, 1] {
+        state.slide(width: width, fraction: value)
+        let frame = PaneLayout(width: width, state: state)
+        check(!frame.fitted && frame.range > 0, "sliding restores scrolling widths")
+        check(abs(frame.offset - value * frame.range) < 0.001, "continuous viewport position")
+    }
+}
 
 func makeStroke(tool: InkBrush, color: String, size: Double, seed: Double) -> InkStroke {
     InkStroke(tool: tool, color: color, size: size, points: [
@@ -227,6 +246,92 @@ check(third.canRedo == true || third.canUndo == true, "notebook A history preser
 third.deleteNotebook(nbB)
 check(third.summaries.count == 1, "delete second notebook keeps the rest")
 check(third.currentNotebook?.id == nbA, "deleting another notebook does not close the active one")
+
+// A PDF owns one local original. Neither paper changes nor undo may detach it.
+section("PDF references, mixed pages and per-notebook paper")
+let sourceID = UUID()
+let source = PDFSource(document: sourceID, index: 1)
+let importedPage = NotePage(height: 580, strokes: [s1], pdf: source)
+let imported = Notebook(id: sourceID.uuidString, name: "微积分",
+                        pages: [importedPage, NotePage(pdf: PDFSource(document: sourceID, index: 2))])
+let original = store.pdfURL(for: imported.id)!
+check(store.pdfURL(for: "../workspace") == nil, "PDF paths require UUIDs")
+try Data("local copy".utf8).write(to: original)
+try third.addImportedNotebook(imported)
+check(third.currentNotebook?.id == imported.id && !third.canUndo, "import opens with a fresh history")
+let revision = third.canvasRevision
+let jump = third.pageJump
+let secondID = imported.pages[1].id
+third.followPage(secondID, settled: false)
+check(third.currentNotebook?.currentPage.pdf?.index == 2, "scroll follows the active page")
+check(third.canvasRevision == revision && third.pageJump == jump, "scrolling never requests a jump or ink reload")
+let duringFling = try JSONDecoder().decode(Notebook.self, from: Data(contentsOf:
+    store.notebooksURL.appendingPathComponent("\(imported.id).json")))
+check(duringFling.currentPageId == importedPage.id, "no disk write while coasting")
+third.followPage(secondID, settled: true)
+third.selectPage(secondID)
+check(third.pageJump == jump + 1, "tapping the current thumbnail is an explicit jump")
+third.commitPageStrokes([s1, s3], on: importedPage.id)
+check(third.currentNotebook?.currentPageId == importedPage.id, "writing follows the touched sheet")
+check(third.currentNotebook?.pages[1].strokes.isEmpty == true, "adjacent page unaffected by stroke")
+third.followPage(secondID, settled: true)
+third.undo()
+check(third.currentNotebook?.currentPage == importedPage, "undo targets the touched sheet")
+third.followPage(secondID, settled: true)
+third.redo()
+check(third.currentNotebook?.currentPageId == importedPage.id, "redo follows the original stroke, not the scroll position")
+check(third.currentNotebook?.currentPage.strokes == [s1, s3], "redo restores just the edited sheet")
+third.undo()
+check(third.currentNotebook?.currentPage == importedPage, "undo stays on the restored stroke")
+third.commitPageStrokes([s1], on: "removed")
+check(third.currentNotebook?.pages == imported.pages, "discard stale pen commit")
+third.followPage(secondID, settled: true)
+third.addPage()
+check(third.currentNotebook?.pages.count == 3 && third.currentNotebook?.currentPage.pdf == nil,
+      "new paper after the last PDF page is blank")
+third.setPaper(.creamGrid)
+third.undo()
+check(third.currentNotebook?.pages.count == 2 && third.currentNotebook?.paper == .creamGrid,
+      "paper changes do not enter the ink history")
+third.redo()
+third.selectPage(importedPage.id)
+third.deleteCurrentPage()
+check(third.currentNotebook?.pages[0].pdf?.index == 2, "deleting a page keeps original PDF indices")
+third.undo()
+check(third.currentNotebook?.currentPage == importedPage, "undo restores page dimensions, PDF and ink")
+let fourth = NotebookController(store: NotebookStore(baseURL: base))
+fourth.openNotebook(imported.id)
+check(fourth.currentNotebook?.currentPage == importedPage, "PDF and ink survive relaunch")
+check(fourth.currentNotebook?.paper == .creamGrid, "paper survives relaunch")
+fourth.openNotebook(nbA)
+check(fourth.currentNotebook?.paper == .plain, "other notebook keeps its own paper")
+fourth.deleteNotebook(imported.id)
+check(!FileManager.default.fileExists(atPath: original.path), "deletion removes the PDF copy")
+
+section("continuous paper geometry")
+var stack = PaperStack([importedPage, NotePage(width: 410, height: 580), .blank()])
+stack.width = 820
+check(stack.frame(0).height == 580 && stack.frame(1).minY == 592, "each PDF keeps its ratio")
+check(stack.nearest(585) == 0 && stack.nearest(587) == 1, "nearest page at a seam")
+check(stack.frame(2).minY == 1764 && stack.size.height == 2924, "blank sheet follows PDF with no extra trailing gap")
+let longBook = (0..<2000).map { NotePage(height: $0.isMultiple(of: 2) ? 410 : 1160) }
+var narrow = PaperStack(longBook)
+narrow.width = 331.25
+var wide = narrow
+wide.width = 1180.5
+wide.gap = 12 / 8
+for index in [0, 1, 3, 988, 1999] {
+    let y = narrow.frame(index).midY
+    let mapped = wide.remap(y, from: narrow)
+    check(wide.nearest(mapped) == index, "page index at 8×")
+    check(abs(wide.frame(index).midY - mapped) < 0.00001, "no cumulative gutter drift")
+    check(abs(narrow.remap(mapped, from: wide) - y) < 0.00001, "resize round trip")
+    for fraction: CGFloat in [0.1, 0.5, 0.9] {
+        let inGap = narrow.frame(index).minY - fraction * narrow.gap
+        let after = wide.remap(inGap, from: narrow)
+        check(abs(wide.frame(index).minY - after - fraction * wide.gap) < 0.00001, "anchor inside gap stays in gap")
+    }
+}
 
 print(failures == 0 ? "Model host test passed (all checks)" : "\(failures) model check(s) FAILED")
 exit(failures == 0 ? 0 : 1)

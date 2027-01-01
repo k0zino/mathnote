@@ -4,6 +4,18 @@
 export const PAGE_WIDTH: number = 820;
 export const PAGE_HEIGHT: number = 1160;
 
+export enum Paper {
+  Plain = 'plain',
+  Grid = 'grid',
+  Cream = 'creamGrid'
+}
+
+export const PAPERS: Paper[] = [Paper.Plain, Paper.Grid, Paper.Cream];
+
+export function paperName(paper: Paper): string {
+  return paper === Paper.Cream ? '淡黄方格' : paper === Paper.Grid ? '白色方格' : '白纸';
+}
+
 // Must match mathnote::ink::Brush in android/core/ink_core.hpp.
 export enum Brush {
   Pen = 0,
@@ -111,12 +123,16 @@ export class InkStroke {
 
 export class NotePage {
   id: string = '';
+  // Original PDF page number (zero based). Blank pages can be mixed in freely.
+  pdfIndex: number = -1;
+  height: number = PAGE_HEIGHT;
   strokes: InkStroke[] = [];
 }
 
 export class Notebook {
   id: string = '';
   name: string = '';
+  paper: Paper = Paper.Plain;
   pages: NotePage[] = [];
   currentPageId: string = '';
   updatedAt: number = 0;

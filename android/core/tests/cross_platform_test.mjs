@@ -11,7 +11,7 @@ const server = await createServer({
   root: projectRoot,
   appType: 'custom',
   logLevel: 'silent',
-  server: { middlewareMode: true },
+  server: { middlewareMode: true, ws: false, watch: null },
 })
 
 function typescriptCases(drawStroke) {

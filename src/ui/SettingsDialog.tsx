@@ -12,6 +12,7 @@ import {
 
 interface SettingsDialogProps {
   initial: AiSettings
+  inline?: boolean
   animations: boolean
   onSave: (settings: AiSettings, animations: boolean) => void
   onClose: () => void
@@ -61,6 +62,7 @@ function errorMessage(error: unknown): string {
 
 export function SettingsDialog({
   initial,
+  inline,
   animations,
   onSave,
   onClose,
@@ -211,17 +213,17 @@ export function SettingsDialog({
   const statusText = statusError || codex?.error || null
 
   return (
-    <div className="modal-backdrop" onClick={onClose}>
-      <div className="modal" onClick={(event) => event.stopPropagation()}>
+    <div className={inline ? 'inline-settings' : 'modal-backdrop'} onClick={inline ? undefined : onClose}>
+      <div className={inline ? 'settings-page' : 'modal'} onClick={(event) => event.stopPropagation()}>
         <div className="modal-head">
-          <h2>设置</h2>
+          <h2>{inline ? 'AI 设置' : '设置'}</h2>
           <button className="tb-icon" onClick={onClose} title="关闭">
             <X size={16} />
           </button>
         </div>
 
         <div className="modal-body">
-          <div className="settings-section">
+          {!inline && <div className="settings-section">
             <div className="settings-section-title">界面</div>
             <div className="switch-field">
               <div>
@@ -241,7 +243,7 @@ export function SettingsDialog({
                 <span className="switch-thumb" />
               </button>
             </div>
-          </div>
+          </div>}
 
           <div className="settings-section">
             <div className="settings-section-title">AI 提供商</div>
@@ -449,7 +451,7 @@ export function SettingsDialog({
                   <span>Base URL</span>
                   <input
                     value={draft.baseUrl}
-                    onChange={(event) => update({ baseUrl: event.target.value })}
+                    onChange={(event) => update({ baseUrl: event.target.value, apiKey: '' })}
                     placeholder="https://api.deepseek.com/v1"
                     spellCheck={false}
                   />
@@ -496,7 +498,7 @@ export function SettingsDialog({
                 <> Codex 凭据由主进程读取和刷新，不会进入渲染进程。</>
               ) : (
                 <>
-                  密钥保存在本机用户目录，优先使用系统密钥链加密；所有 AI 请求由主进程发出。
+                  密钥使用系统密钥存储加密，无法加密时仅在本次运行中使用。修改接口地址后需重新输入密钥。
                   {preset.id === 'opencode-go' && (
                     <> OpenCode Go 的 <code>x-opencode-session</code> 头由应用自动发送。</>
                   )}

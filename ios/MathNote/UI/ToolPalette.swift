@@ -2,34 +2,35 @@ import SwiftUI
 
 struct ToolPalette: View {
     @EnvironmentObject private var settings: ToolSettings
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Binding var showSettings: Bool
+    @Binding var selecting: Bool
     let isRegular: Bool
+    var compactInline = false
 
     var body: some View {
-        ViewThatFits(in: .horizontal) {
-            tools.fixedSize()
-            ScrollView(.horizontal, showsIndicators: false) { tools }
-        }
-        .frame(height: 56)
-        .clipShape(Capsule())
-        .modifier(PaletteMaterial())
-    }
-
-    private var tools: some View {
         HStack(spacing: 0) {
             ForEach(EditorTool.allCases) { tool in
-                let active = settings.tool == tool
+                let active = settings.tool == tool && !selecting
                 Button {
+                    selecting = false
                     if active { showSettings = true } else { settings.tool = tool }
                 } label: {
-                    Image("nib_\(tool.rawValue)")
-                        .resizable().scaledToFit().frame(width: 36, height: 60)
-                        .offset(y: active ? 4 : 15)
-                        .frame(width: 44, height: 56)
-                        .contentShape(Rectangle())
-                        .animation(.easeOut(duration: 0.17), value: active)
+                    ZStack {
+                        Image("nib_\(tool.rawValue)").resizable()
+                        if let brush = tool.brush {
+                            Image("nib_\(tool.rawValue)_ink").renderingMode(.template).resizable()
+                                .foregroundStyle(Color(hex: settings.style(for: brush).colorHex))
+                        }
+                    }
+                    .frame(width: 31, height: 51.15)
+                    .offset(y: active ? 5 : 15)
+                    .frame(width: 44, height: 48)
+                    .contentShape(Rectangle())
+                    .animation(reduceMotion ? nil : .easeOut(duration: 0.17), value: active)
                 }
                 .accessibilityLabel(tool.label)
+                .accessibilityValue(tool.brush.map { settings.style(for: $0).colorHex } ?? "")
                 .accessibilityHint("再点一次调整笔刷")
                 .accessibilityAddTraits(active ? .isSelected : [])
                 .popover(isPresented: Binding(get: { active && showSettings },
@@ -38,40 +39,107 @@ struct ToolPalette: View {
                         .presentationDetents([.height(tool == .eraser ? 340 : 455)])
                 }
             }
-            Divider().frame(height: 22).padding(.horizontal, 6)
-            if let brush = settings.activeBrush {
-                ForEach([0.6, 1.0, 1.8], id: \.self) { width in
+            separator
+            // Only collapse the style controls. Every nib keeps its position,
+            // so a second tap on the same spot always opens the inspector.
+            if compactInline {
+                inspectorButton(showSize: true)
+            } else {
+                ViewThatFits(in: .horizontal) {
+                    styleControls(allColors: true)
+                    styleControls(allColors: false)
+                    inspectorButton(showSize: true)
+                    inspectorButton(showSize: false)
+                }
+            }
+        }
+        .padding(.horizontal, 12)
+        .buttonStyle(.plain)
+        .frame(height: 48)
+        .clipShape(Capsule())
+        .modifier(PaletteMaterial())
+    }
+
+    private var separator: some View {
+        Divider().frame(width: 1, height: 22).padding(.horizontal, 6)
+    }
+
+    private func styleControls(allColors: Bool) -> some View {
+        let brush = settings.styleBrush
+        let palette = settings.palette(for: brush)
+        let slots = ToolSettings.presetSizes.count + (allColors ? palette.count : 1)
+        return HStack(spacing: 0) {
+            if settings.activeBrush != nil {
+                ForEach(ToolSettings.presetSizes) { preset in
+                    let width = preset.size
                     let selected = abs(width - settings.currentSize) < 0.01
-                    Button { settings.setSize(width) } label: {
-                        Circle().fill(selected ? Theme.accent : Theme.text2)
-                            .frame(width: 1 + width * 7, height: 1 + width * 7)
-                            .frame(width: 32, height: 32)
-                            .background(Circle().fill(selected ? Theme.accentSoft : .clear))
+                    Button { selecting = false; settings.setSize(width) } label: {
+                        Capsule().fill(Color(uiColor: .label).opacity(selected ? 1 : 0.60))
+                            .frame(width: 19, height: width * 3)
+                            .frame(width: 34, height: 32)
+                            .background(Color(uiColor: .label).opacity(selected ? 0.10 : 0), in: Capsule())
                             .frame(width: 44, height: 48).contentShape(Rectangle())
                     }
                     .accessibilityLabel("粗细 \(width, specifier: "%.1f") 倍")
                     .accessibilityAddTraits(selected ? .isSelected : [])
                 }
-                Divider().frame(height: 22).padding(.horizontal, 6)
-                ForEach(settings.palette(for: brush), id: \.self) { hex in
-                    let selected = settings.currentColorHex.lowercased() == hex.lowercased()
-                    Button { settings.setColor(hex) } label: {
-                        Circle().fill(Color(hex: hex)).frame(width: 22, height: 22)
-                            .padding(4)
-                            .overlay(Circle().stroke(selected ? Color(hex: hex) : .clear, lineWidth: 2))
-                            .frame(width: 44, height: 48).contentShape(Rectangle())
+                separator
+                if allColors {
+                    ForEach(palette, id: \.self) { hex in
+                        let selected = settings.currentColorHex == hex
+                        Button { selecting = false; settings.setColor(hex) } label: {
+                            swatch(hex, selected: selected)
+                                .frame(width: 44, height: 48).contentShape(Rectangle())
+                        }
+                        .accessibilityLabel("笔色 \(hex)")
+                        .accessibilityAddTraits(selected ? .isSelected : [])
                     }
-                    .accessibilityLabel("笔色 \(hex)")
-                    .accessibilityAddTraits(selected ? .isSelected : [])
+                } else {
+                    inspectorButton(showSize: false)
                 }
             } else {
+                Image(systemName: "circle").accessibilityHidden(true)
+                    .font(.system(size: 14)).padding(.leading, 10)
                 Slider(value: $settings.eraserRadius, in: ToolSettings.eraserRadiusRange, step: 1)
-                    .frame(width: 180).padding(.horizontal, 14)
+                    .padding(.horizontal, 10)
                     .accessibilityLabel("橡皮半径")
+                Text("\(Int(settings.eraserRadius))").font(.adwaita(.callout).monospacedDigit())
+                    .padding(.trailing, 8).accessibilityHidden(true)
             }
         }
-        .padding(.horizontal, 16)
-        .buttonStyle(.plain)
+        .frame(width: CGFloat(slots) * 44 + 13)
+    }
+
+    private func swatch(_ hex: String, selected: Bool) -> some View {
+        Circle().fill(Color(hex: hex)).frame(width: 19, height: 19)
+            .overlay(Circle().strokeBorder(.primary.opacity(0.22), lineWidth: 0.75))
+            .padding(4)
+            .overlay(Circle().strokeBorder(selected ? Color.primary : .clear, lineWidth: 1.5))
+    }
+
+    private func inspectorButton(showSize: Bool) -> some View {
+        let erasing = settings.tool == .eraser
+        return Button { selecting = false; showSettings = true } label: {
+            HStack(spacing: 2) {
+                if showSize {
+                    if erasing {
+                        Text("\(Int(settings.eraserRadius))")
+                    } else {
+                        Text("\(settings.currentSize, specifier: "%.1f")×")
+                    }
+                }
+                if erasing {
+                    Image(systemName: "circle").font(.title3).frame(width: 30)
+                } else {
+                    swatch(settings.currentColorHex, selected: false)
+                }
+                Image(systemName: "chevron.down").font(.caption2.bold())
+            }
+            .font(.adwaita(.footnote).monospacedDigit())
+            .frame(width: showSize ? 88 : 44, height: 48)
+            .contentShape(Rectangle())
+        }
+        .accessibilityLabel(erasing ? "调整橡皮大小" : "调整笔色和粗细")
     }
 }
 

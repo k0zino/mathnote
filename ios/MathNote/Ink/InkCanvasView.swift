@@ -7,9 +7,38 @@ struct InkCanvasConfig: Equatable {
     var size: Double = 1.0
     var eraserRadius: Double = 20
     var allowFingerDrawing: Bool = false
-    var paperGrid = false
-    var bottomClearance: CGFloat = 84
-    var sidePadding: CGFloat = 24
+    var selecting = false
+    var acceptsFingerInput: Bool { allowFingerDrawing || selecting }
+    var paper: Paper = .plain
+    var fitWidth = true
+    var fitRequest = 0
+    var zoomSteps = 0
+    var revealSource: QuestionSource?
+    var revealRequest = 0
+    var sidePadding: CGFloat = 14
+}
+
+extension Paper {
+    func draw(in context: CGContext, size: CGSize, scale: CGFloat, preview: Bool = false) {
+        let yellow = self == .creamGrid
+        let sheet = yellow ? UIColor(hex: "#fff6d7") ?? .white : .white
+        context.setFillColor(sheet.cgColor)
+        context.fill(CGRect(origin: .zero, size: size))
+        guard self != .plain else { return }
+        let line = UIColor(hex: yellow ? "#dfcfa5" : "#cedcec") ?? .lightGray
+        context.setStrokeColor(line.cgColor)
+        context.setLineWidth(max(0.4, 0.5 / scale))
+        let step: CGFloat = preview ? 80 : 20
+        for x in stride(from: step, to: size.width, by: step) {
+            context.move(to: CGPoint(x: x, y: 0))
+            context.addLine(to: CGPoint(x: x, y: size.height))
+        }
+        for y in stride(from: step, to: size.height, by: step) {
+            context.move(to: CGPoint(x: 0, y: y))
+            context.addLine(to: CGPoint(x: size.width, y: y))
+        }
+        context.strokePath()
+    }
 }
 
 // MARK: - Live (uncommitted) stroke overlay
@@ -49,6 +78,17 @@ final class LiveInkView: UIView {
 
 // MARK: - Drawing surface (page coordinates)
 
+/// One screen-sized high-resolution pass, composited below the live pen. Its
+/// bounds use the same coordinate space as the page, including the origin.
+private final class PageDetailView: UIView {
+    weak var page: InkPageView?
+
+    override func draw(_ rect: CGRect) {
+        guard let context = UIGraphicsGetCurrentContext() else { return }
+        page?.paintPage(in: context)
+    }
+}
+
 /// The actual handwriting surface. It receives UIKit touches directly, runs the shared C++ ink
 /// core on the samples and paints the resulting vector geometry with Core Graphics.
 ///
@@ -61,14 +101,21 @@ final class InkPageView: UIView {
     var colorHex: String = "#23262b"
     var strokeSize: Double = 1.0
     var eraserRadius: Double = 20
-    var allowFingerDrawing: Bool = false
+    var acceptsFingerInput = false
+    var selecting = false {
+        didSet { if oldValue != selecting { abortActive() } }
+    }
+    var onSelection: (([CGPoint], CGFloat) -> Void)?
+    var canBegin: ((UITouch) -> Bool)?
 
     private(set) var renderScale: CGFloat = 1.0
     private(set) var pageSize = CGSize(width: PageMetrics.width, height: PageMetrics.height)
-    var paperGrid = false {
-        didSet { if oldValue != paperGrid { invalidateFull() } }
+    var paper: Paper = .plain {
+        didSet { if oldValue != paper { invalidateFull() } }
     }
     private(set) var strokes: [InkStroke] = []
+    private var pdfPage: CGPDFPage?
+    private var missingPDF = false
 
     var onCommitStrokes: (([InkStroke]) -> Void)?
     /// `(active, lockScroll)`: a stroke started / ended, and whether scrolling must be locked
@@ -76,8 +123,11 @@ final class InkPageView: UIView {
     var onDrawingStateChange: ((Bool, Bool) -> Void)?
 
     private let liveView = LiveInkView()
+    private var detailView: PageDetailView?
+    private let lasso = CAShapeLayer()
+    private var selection: [CGPoint] = []
 
-    private enum ActiveMode { case none, drawing, erasing }
+    private enum ActiveMode { case none, drawing, erasing, selecting }
     private weak var activeTouch: UITouch?
     private var activeMode: ActiveMode = .none
     private var liveStroke: InkStroke?
@@ -108,6 +158,14 @@ final class InkPageView: UIView {
             self?.pendingLiveDirtyDoc = .null
         }
         addSubview(liveView)
+        lasso.fillRule = .evenOdd
+        lasso.strokeColor = UIColor.systemBlue.cgColor
+        lasso.fillColor = UIColor.systemBlue.withAlphaComponent(0.08).cgColor
+        lasso.lineDashPattern = [6, 4]
+        lasso.lineWidth = 1.5
+        lasso.lineJoin = .round
+        lasso.actions = ["path": NSNull()]
+        layer.addSublayer(lasso)
     }
 
     required init?(coder: NSCoder) {
@@ -116,19 +174,18 @@ final class InkPageView: UIView {
 
     // MARK: Container API
 
-    /// Replaces the page content (page switch, undo/redo, clear, page add/delete).
-    /// Returns true when the page dimensions changed and the container must re-layout.
-    @discardableResult
-    func load(page: NotePage) -> Bool {
+    /// Reused views must discard pending input and old magnified regions.
+    func load(page: NotePage) {
         abortActive()
-        let newSize = CGSize(width: max(1, page.width), height: max(1, page.height))
-        let sizeChanged = newSize != pageSize
-        pageSize = newSize
+        detailView?.removeFromSuperview()
+        detailView = nil
+        pageSize = CGSize(width: max(1, page.width), height: max(1, page.height))
+        pdfPage = page.pdf.flatMap(PDFPaper.page)
+        missingPDF = page.pdf != nil && pdfPage == nil
         strokes = page.strokes
         liveStroke = nil
         liveView.liveStroke = nil
         invalidateFull()
-        return sizeChanged
     }
 
     /// Updates the document -> screen mapping; triggers a crisp vector redraw.
@@ -138,6 +195,44 @@ final class InkPageView: UIView {
         renderScale = clamped
         liveView.renderScale = clamped
         invalidateFull()
+    }
+
+    /// Keep the full-page backing stores bounded during a moving pinch. A
+    /// separate visible rectangle supplies the detail at high magnification.
+    func finishZoom(_ zoom: CGFloat) {
+        let screenScale = traitCollection.displayScale
+        let limit = 3072 / max(1, bounds.width, bounds.height)
+        let scale = min(limit, screenScale * max(0.35, zoom))
+        guard abs(contentScaleFactor - scale) > 0.01 else { return }
+        contentScaleFactor = scale
+        liveView.contentScaleFactor = scale
+        invalidateFull()
+    }
+
+    func refine(visible: CGRect, zoom: CGFloat) {
+        let region = visible.insetBy(dx: -4, dy: -4).integral.intersection(bounds)
+        let scale = min(traitCollection.displayScale * zoom,
+                        4096 / max(1, region.width, region.height),
+                        sqrt(5_000_000 / max(1, region.width * region.height)))
+        guard !region.isEmpty, scale > contentScaleFactor * 1.06 else {
+            detailView?.removeFromSuperview()
+            detailView = nil
+            return
+        }
+        let detail = detailView ?? PageDetailView()
+        if detailView == nil {
+            detail.page = self
+            detail.isOpaque = true
+            detail.backgroundColor = .white
+            detail.isUserInteractionEnabled = false
+            insertSubview(detail, belowSubview: liveView)
+            detailView = detail
+        }
+        guard detail.bounds != region || abs(detail.contentScaleFactor - scale) > 0.01 else { return }
+        detail.bounds = region
+        detail.center = CGPoint(x: region.midX, y: region.midY)
+        detail.contentScaleFactor = scale
+        detail.setNeedsDisplay()
     }
 
     override func layoutSubviews() {
@@ -155,22 +250,21 @@ final class InkPageView: UIView {
         }
         pendingPageDirtyDoc = .null
         guard let ctx = UIGraphicsGetCurrentContext() else { return }
+        paintPage(in: ctx)
+    }
+
+    fileprivate func paintPage(in ctx: CGContext) {
         ctx.saveGState()
         ctx.scaleBy(x: renderScale, y: renderScale)
-        ctx.setFillColor(UIColor.white.cgColor)
-        ctx.fill(CGRect(origin: .zero, size: pageSize))
-        if paperGrid {
-            ctx.setStrokeColor(UIColor(red: 0.88, green: 0.91, blue: 0.95, alpha: 1).cgColor)
-            ctx.setLineWidth(0.55)
-            for x in stride(from: CGFloat(20), to: pageSize.width, by: 20) {
-                ctx.move(to: CGPoint(x: x, y: 0))
-                ctx.addLine(to: CGPoint(x: x, y: pageSize.height))
-            }
-            for y in stride(from: CGFloat(20), to: pageSize.height, by: 20) {
-                ctx.move(to: CGPoint(x: 0, y: y))
-                ctx.addLine(to: CGPoint(x: pageSize.width, y: y))
-            }
-            ctx.strokePath()
+        if let pdfPage {
+            PDFPaper.draw(pdfPage, in: ctx, size: pageSize)
+        } else if missingPDF {
+            UIColor.white.setFill()
+            ctx.fill(CGRect(origin: .zero, size: pageSize))
+            ("PDF 原件不可用 · 仅显示批注" as NSString).draw(at: CGPoint(x: 16, y: 16),
+                withAttributes: [.foregroundColor: UIColor.darkGray, .font: UIFont.systemFont(ofSize: 16)])
+        } else {
+            paper.draw(in: ctx, size: pageSize, scale: renderScale)
         }
         for stroke in strokes {
             InkRenderer.draw(stroke, in: ctx)
@@ -183,6 +277,7 @@ final class InkPageView: UIView {
         pendingPageDirtyDoc = .null
         pendingLiveDirtyDoc = .null
         setNeedsDisplay()
+        detailView?.setNeedsDisplay()
         liveView.setNeedsDisplay()
     }
 
@@ -194,6 +289,10 @@ final class InkPageView: UIView {
 
     /// Invalidates the screen rect corresponding to a document-space rect.
     private func invalidate(docRect: CGRect) {
+        if let detail = detailView {
+            let dirty = viewRect(forDoc: docRect, clippedTo: detail.bounds)
+            if !dirty.isEmpty { detail.setNeedsDisplay(dirty) }
+        }
         guard !needsFullDisplay else {
             setNeedsDisplay()
             return
@@ -218,6 +317,8 @@ final class InkPageView: UIView {
                 restoreErasedStrokesIfNeeded()
                 resetActive()
                 beginStroke(with: pencil)
+            } else if active.type != .pencil && touches.contains(where: { $0.type == .direct }) {
+                cancelFingerInput()
             }
             return
         }
@@ -226,7 +327,7 @@ final class InkPageView: UIView {
         let chosen: UITouch?
         if let pencil = touches.first(where: { $0.type == .pencil }) {
             chosen = pencil
-        } else if allowFingerDrawing, touches.count == 1, let finger = touches.first {
+        } else if acceptsFingerInput, touches.count == 1, let finger = touches.first {
             chosen = finger
         } else {
             chosen = nil
@@ -237,10 +338,14 @@ final class InkPageView: UIView {
     }
 
     private func beginStroke(with touch: UITouch) {
+        guard canBegin?(touch) ?? true else { return }
         activeTouch = touch
         onDrawingStateChange?(true, touch.type == .pencil)
 
-        if tool == .eraser {
+        if selecting {
+            activeMode = .selecting
+            selection = [documentPoint(from: touch)]
+        } else if tool == .eraser {
             activeMode = .erasing
             eraseOriginals = strokes
             eraseDidRemove = false
@@ -262,6 +367,14 @@ final class InkPageView: UIView {
         guard let active = activeTouch, let touch = touches.first(where: { $0 === active }) else { return }
 
         switch activeMode {
+        case .selecting:
+            for sample in event?.coalescedTouches(for: touch) ?? [touch] {
+                let point = documentPoint(from: sample)
+                if let last = selection.last, hypot(point.x - last.x, point.y - last.y) < 0.7 { continue }
+                selection.append(point)
+            }
+            var transform = CGAffineTransform(scaleX: renderScale, y: renderScale)
+            lasso.path = QuestionClip.outline(selection).copy(using: &transform)
         case .drawing:
             guard var stroke = liveStroke else { return }
             let changed = appendSamples(from: touch, event: event, to: &stroke)
@@ -283,6 +396,12 @@ final class InkPageView: UIView {
         guard let active = activeTouch, let touch = touches.first(where: { $0 === active }) else { return }
 
         switch activeMode {
+        case .selecting:
+            selection.append(documentPoint(from: touch))
+            let points = selection
+            resetActive()
+            let projected = convert(CGRect(x: 0, y: 0, width: renderScale, height: 1), to: nil)
+            onSelection?(points, projected.width * traitCollection.displayScale)
         case .drawing:
             if var stroke = liveStroke {
                 _ = appendSamples(from: touch, event: event, to: &stroke, ending: true)
@@ -325,6 +444,12 @@ final class InkPageView: UIView {
 
     // MARK: Stroke lifecycle
 
+    func cancelFingerInput() {
+        guard let touch = activeTouch, touch.type != .pencil else { return }
+        restoreErasedStrokesIfNeeded()
+        resetActive()
+    }
+
     private func finishDrawing() {
         guard let stroke = liveStroke, !stroke.points.isEmpty else {
             resetActive()
@@ -341,6 +466,8 @@ final class InkPageView: UIView {
         let wasActive = activeMode != .none || activeTouch != nil
         activeTouch = nil
         activeMode = .none
+        selection = []
+        lasso.path = nil
         liveStroke = nil
         eraseOriginals = nil
         eraseDidRemove = false
@@ -352,18 +479,9 @@ final class InkPageView: UIView {
     }
 
     /// Aborts any in-flight touch without committing (used when the page is reloaded).
-    private func abortActive() {
+    fileprivate func abortActive() {
         restoreErasedStrokesIfNeeded()
-        let wasActive = activeMode != .none || activeTouch != nil
-        activeTouch = nil
-        activeMode = .none
-        liveStroke = nil
-        eraseOriginals = nil
-        eraseDidRemove = false
-        eraseRemovedBounds = .null
-        if wasActive {
-            onDrawingStateChange?(false, false)
-        }
+        resetActive()
     }
 
     // MARK: Live overlay
@@ -407,7 +525,8 @@ final class InkPageView: UIView {
     private func documentPoint(from touch: UITouch) -> CGPoint {
         let point = touch.preciseLocation(in: self)
         let scale = max(renderScale, 0.001)
-        return CGPoint(x: point.x / scale, y: point.y / scale)
+        return CGPoint(x: min(pageSize.width, max(0, point.x / scale)),
+                       y: min(pageSize.height, max(0, point.y / scale)))
     }
 
     private func makePoint(from touch: UITouch, isFirst: Bool) -> InkPoint {
@@ -508,56 +627,147 @@ final class InkPageView: UIView {
 
 // MARK: - Scrollable page container
 
-/// Fit-to-width page inside a vertical scroll view.
-///
-/// * Apple Pencil touches never scroll; fingers scroll (one finger when only Apple Pencil
-///   writes, two fingers while finger drawing is enabled so one finger can draw).
-/// * Scrolling is locked while a stroke is in flight, so a resting palm cannot move the page.
-final class InkCanvasView: UIScrollView {
-    var onCommitStrokes: (([InkStroke]) -> Void)?
-    var onDrawingActiveChange: ((Bool) -> Void)?
+/// Keep the shadow outside the clipped PDF, handwriting and lasso layers.
+private final class PaperSheet: UIView {
+    let ink = InkPageView()
 
-    private(set) var pageView = InkPageView()
+    override init(frame: CGRect) {
+        super.init(frame: frame)
+        backgroundColor = .white
+        layer.shadowColor = UIColor.black.cgColor
+        layer.shadowOpacity = 0.11
+        layer.shadowRadius = 6
+        layer.shadowOffset = CGSize(width: 0, height: 2)
+        ink.frame = bounds
+        ink.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+        addSubview(ink)
+    }
+
+    required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
+
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        layer.shadowPath = UIBezierPath(rect: bounds).cgPath
+    }
+}
+
+/// A single UIScrollView supplies momentum, simultaneous pinch/pan and
+/// rubber-banding for the whole notebook. Only nearby sheets have views.
+final class InkCanvasView: UIScrollView, UIScrollViewDelegate, UIPencilInteractionDelegate {
+    static let maxZoom: CGFloat = 8
+    var onCommitStrokes: ((String, [InkStroke]) -> Void)?
+    var onSelection: ((NotePage, Int, [CGPoint], CGFloat) -> Void)?
+    var onZoom: ((Int) -> Void)?
+    var onDrawingActiveChange: ((Bool) -> Void)?
+    var onRead: ((String, Bool) -> Void)?
+    var onAppend: (() -> Void)?
+    var onPencilAction: ((UIPencilPreferredAction) -> Void)?
+
     private let paperView = UIView()
+    private var pages: [NotePage] = []
+    private var layout = PaperStack()
+    private var sheets: [Int: PaperSheet] = [:]
+    private var recycled: [PaperSheet] = []
+    private weak var drawingView: InkPageView?
+    private var current = 0
+    private var fitReference = 0
 
     private var config = InkCanvasConfig()
     private var hasConfig = false
-    private var loadedPageKey: String?
     private var loadedToken: Int?
-    private var pendingScrollToTop = true
-    private var lastScale: CGFloat = 0
-    private var lastLayoutKey = LayoutKey(viewport: .zero, scaled: .zero, side: 0, clearance: 0)
+    private var loadedJump = 0
+    private var pendingJump = true
+    private var lastViewport = CGSize.zero
+    // UIScrollView can clamp contentOffset to the *old* page during a width
+    // change. Keep the last user position before a sidebar or rotation relayout.
+    private var readingOffset = CGPoint.zero
+    private var resetting = false
+    private var resetZoom = true
+    private var needsReflow = true
+    private var lastRevealRequest = 0
+    private var pendingReveal: (index: Int, point: CGPoint)?
+    private var lastReportedZoom = 0
+    private var fitWholePage = false
+    private var lockedX: CGFloat?
+    private var pinchInDrag = false
+    private var pinchAnchorY: CGFloat?
+    private var appendOnRelease = false
+    private var armed = false
+    private let hint = UILabel()
+    private let feedback = UISelectionFeedbackGenerator()
+    private let gap: CGFloat = 12
 
     init() {
         super.init(frame: .zero)
         backgroundColor = .clear
-        showsVerticalScrollIndicator = true
+        delegate = self
+        showsVerticalScrollIndicator = false
         showsHorizontalScrollIndicator = false
-        alwaysBounceVertical = false
+        alwaysBounceVertical = true
         bounces = true
         bouncesZoom = false
         contentInsetAdjustmentBehavior = .never
         delaysContentTouches = false
         canCancelContentTouches = true
-        isDirectionalLockEnabled = true
-        // Finger only: Apple Pencil must never pan the page while writing.
+        minimumZoomScale = 0.35
+        maximumZoomScale = Self.maxZoom
         panGestureRecognizer.allowedTouchTypes = [NSNumber(value: UITouch.TouchType.direct.rawValue)]
+        pinchGestureRecognizer?.allowedTouchTypes = panGestureRecognizer.allowedTouchTypes
+        let pencil = UIPencilInteraction()
+        pencil.delegate = self
+        addInteraction(pencil)
 
-        paperView.isUserInteractionEnabled = false
-        paperView.backgroundColor = .white
-        paperView.layer.shadowColor = UIColor.black.cgColor
-        paperView.layer.shadowOpacity = 0.11
-        paperView.layer.shadowRadius = 9
-        paperView.layer.shadowOffset = CGSize(width: 0, height: 3)
-
+        paperView.backgroundColor = .clear
         addSubview(paperView)
-        addSubview(pageView)
+        hint.textColor = .label
+        hint.textAlignment = .center
+        hint.font = UIFont(name: "AdwaitaSans", size: 16).map { UIFontMetrics(forTextStyle: .callout).scaledFont(for: $0) }
+            ?? .preferredFont(forTextStyle: .callout)
+        hint.adjustsFontForContentSizeCategory = true
+        hint.backgroundColor = .secondarySystemBackground
+        hint.layer.masksToBounds = true
+        hint.isHidden = true
+        addSubview(hint)
+    }
 
-        pageView.onCommitStrokes = { [weak self] strokes in
-            self?.onCommitStrokes?(strokes)
+    private func configure(_ view: InkPageView) {
+        view.tool = config.tool
+        view.colorHex = config.colorHex
+        view.strokeSize = config.size
+        view.eraserRadius = config.eraserRadius
+        view.acceptsFingerInput = config.acceptsFingerInput
+        view.selecting = config.selecting
+        view.paper = config.paper
+    }
+
+    private func makeSheet(_ index: Int) -> PaperSheet {
+        let sheet = recycled.popLast() ?? PaperSheet()
+        let view = sheet.ink
+        let id = pages[index].id
+        view.load(page: pages[index])
+        configure(view)
+        view.canBegin = { [weak self] touch in
+            guard let self, !self.isZooming else { return false }
+            if let other = self.drawingView {
+                other.cancelFingerInput()
+                // A second finger on a different sheet also cancels drawing.
+                return touch.type == .pencil && self.drawingView == nil
+            }
+            return touch.type == .pencil || !self.isDragging
         }
-        pageView.onDrawingStateChange = { [weak self] active, lockScroll in
+        view.onCommitStrokes = { [weak self] strokes in
+            guard let self, self.pages.indices.contains(index), self.pages[index].id == id else { return }
+            self.current = index
+            self.onCommitStrokes?(id, strokes)
+        }
+        view.onSelection = { [weak self] points, scale in
+            guard let self, self.pages.indices.contains(index), self.pages[index].id == id else { return }
+            self.current = index
+            self.onSelection?(self.pages[index], index, points, scale)
+        }
+        view.onDrawingStateChange = { [weak self, weak view] active, lockScroll in
             guard let self else { return }
+            self.drawingView = active ? view : nil
             // Stop any momentum scroll when a stroke starts. Apple Pencil strokes also lock
             // panning for their duration so a resting palm cannot drag the page under the pen.
             // Finger strokes (when finger drawing is enabled) keep pan alive (2-finger minimum),
@@ -569,7 +779,41 @@ final class InkCanvasView: UIScrollView {
             if self.panGestureRecognizer.isEnabled != shouldEnablePan {
                 self.panGestureRecognizer.isEnabled = shouldEnablePan
             }
+            self.pinchGestureRecognizer?.isEnabled = shouldEnablePan
             self.onDrawingActiveChange?(active)
+        }
+        paperView.addSubview(sheet)
+        return sheet
+    }
+
+    private func recycle(_ index: Int) {
+        guard let sheet = sheets.removeValue(forKey: index) else { return }
+        sheet.ink.abortActive()
+        sheet.removeFromSuperview()
+        if recycled.count < 2 { recycled.append(sheet) }
+    }
+
+    private func displaySheets(refine: Bool = false) {
+        guard !pages.isEmpty, layout.count == pages.count, lastViewport != .zero else { return }
+        let margin: CGFloat = 128
+        let first = layout.nearest((bounds.minY - margin) / zoomScale)
+        let last = layout.nearest((bounds.maxY + margin) / zoomScale)
+        for index in sheets.keys where index < first || index > last {
+            recycle(index)
+        }
+        for index in first...last {
+            let existing = sheets[index]
+            let sheet = existing ?? makeSheet(index)
+            if existing == nil { sheets[index] = sheet }
+            let frame = layout.frame(index)
+            let resized = sheet.frame.size != frame.size
+            if sheet.frame != frame { sheet.frame = frame }
+            let view = sheet.ink
+            if resized || existing == nil {
+                view.apply(renderScale: layout.width / max(1, pages[index].width))
+            }
+            if resized || existing == nil || refine { view.finishZoom(zoomScale) }
+            if refine { view.refine(visible: convert(bounds, to: view), zoom: zoomScale) }
         }
     }
 
@@ -590,107 +834,340 @@ final class InkCanvasView: UIScrollView {
         config = newConfig
         hasConfig = true
 
-        pageView.tool = newConfig.tool
-        pageView.colorHex = newConfig.colorHex
-        pageView.strokeSize = newConfig.size
-        pageView.eraserRadius = newConfig.eraserRadius
-        pageView.allowFingerDrawing = newConfig.allowFingerDrawing
-        pageView.paperGrid = newConfig.paperGrid
+        for sheet in sheets.values { configure(sheet.ink) }
 
-        if !wasConfigured || previous.allowFingerDrawing != newConfig.allowFingerDrawing {
-            panGestureRecognizer.minimumNumberOfTouches = newConfig.allowFingerDrawing ? 2 : 1
+        if !wasConfigured || previous.acceptsFingerInput != newConfig.acceptsFingerInput {
+            panGestureRecognizer.minimumNumberOfTouches = newConfig.acceptsFingerInput ? 2 : 1
         }
-        if !wasConfigured || previous.bottomClearance != newConfig.bottomClearance || previous.sidePadding != newConfig.sidePadding {
+        if !wasConfigured || previous.fitRequest != newConfig.fitRequest {
+            fitWholePage = !newConfig.fitWidth
+            resetZoom = true
+        } else if previous.zoomSteps != newConfig.zoomSteps {
+            zoomPaper(steps: newConfig.zoomSteps - previous.zoomSteps)
+        }
+        if resetZoom || previous.sidePadding != newConfig.sidePadding {
+            needsReflow = true
             setNeedsLayout()
         }
     }
 
-    /// Loads `page` into the canvas when the page key or the canvas revision changed.
-    /// `pageKey` identifies notebook + page; `token` is the controller's `canvasRevision`.
-    func sync(page: NotePage, pageKey: String, token: Int) {
-        let firstLoad = loadedToken == nil
-        let pageChanged = loadedPageKey != pageKey
-        guard firstLoad || pageChanged || loadedToken != token else { return }
+    private func reportZoom() {
+        let value = Int((zoomScale * 100).rounded())
+        guard value != lastReportedZoom else { return }
+        lastReportedZoom = value
+        // Layout and representable updates must not publish SwiftUI state synchronously.
+        DispatchQueue.main.async { [weak self] in
+            guard let self, self.lastReportedZoom == value else { return }
+            self.onZoom?(value)
+        }
+    }
 
-        let sizeChanged = pageView.load(page: page)
-        loadedPageKey = pageKey
+    /// Hold the initial gap during a live UIKit pinch. At rest, restore
+    /// 12 screen points per gap without moving the page under the anchor.
+    private func sizePaper() {
+        layout.gap = gap / zoomScale
+        let size = layout.size
+        let scaled = CGSize(width: size.width * zoomScale, height: size.height * zoomScale)
+        paperView.bounds = CGRect(origin: .zero, size: size)
+        paperView.center = CGPoint(x: scaled.width / 2, y: scaled.height / 2)
+        contentSize = scaled
+        updateInsets()
+    }
+
+    private func zoomPaper(steps: Int) {
+        let before = zoomScale
+        let target = min(maximumZoomScale, max(minimumZoomScale, before * pow(1.25, CGFloat(steps))))
+        guard before != target, !resetting, bounds.width > 0 else { return }
+        let visible = bounds.intersection(CGRect(origin: .zero, size: contentSize))
+        guard !visible.isNull else { return }
+        let anchor = CGPoint(x: (visible.minX...visible.maxX).contains(bounds.midX) ? bounds.midX : visible.midX,
+                             y: (visible.minY...visible.maxY).contains(bounds.midY) ? bounds.midY : visible.midY)
+        let previous = contentOffset
+        let oldLayout = layout
+        resetting = true
+        fitWholePage = false
+        lockedX = nil
+        appendOnRelease = false
+        setZoomScale(target, animated: false)
+        sizePaper()
+        let delta = zoomScale / before - 1
+        let x = previous.x + anchor.x * delta
+        let y = previous.y + layout.remap(anchor.y / before, from: oldLayout) * zoomScale - anchor.y
+        let right = contentSize.width - bounds.width + contentInset.right
+        setContentOffset(CGPoint(x: max(-contentInset.left, min(x, right)),
+                                 y: min(bottomY, max(topY, y))), animated: false)
+        readingOffset = contentOffset
+        displaySheets(refine: true)
+        resetting = false
+        reportZoom()
+    }
+
+    func sync(notebook: Notebook, token: Int, jump: Int) {
+        guard !notebook.pages.isEmpty else { return }
+        let index = notebook.currentPageIndex
+        let reload = loadedToken != token
+        let changed = pages.count != notebook.pages.count || (reload &&
+            !pages.elementsEqual(notebook.pages, by: { $0.id == $1.id && $0.width == $1.width && $0.height == $1.height }))
+        let previous = pages
+        pages = notebook.pages
+        current = index
+        if changed {
+            for i in sheets.keys { recycle(i) }
+            // layoutSubviews still needs the old width to remap the reader's
+            // horizontal position on append, delete, undo and redo.
+            var updated = PaperStack(pages)
+            updated.width = layout.width
+            updated.gap = layout.gap
+            layout = updated
+            needsReflow = true
+            pendingReveal = nil
+        } else if reload {
+            for (i, sheet) in sheets where previous[i] != pages[i] {
+                sheet.ink.load(page: pages[i])
+                sheet.ink.refine(visible: convert(bounds, to: sheet.ink), zoom: zoomScale)
+            }
+        }
+        // A stroke on a partially visible neighbour, and undoing that stroke,
+        // must leave the seam at the same position.
+        if changed || loadedJump != jump || (reload && !isVisible(index)) {
+            pendingJump = true
+            pendingReveal = nil
+            needsReflow = needsReflow || fitWholePage
+        }
+        if config.revealRequest != lastRevealRequest, let source = config.revealSource,
+           let target = pages.firstIndex(where: { $0.id == source.pageID }) {
+            lastRevealRequest = config.revealRequest
+            pendingReveal = (target, source.center)
+        }
+        loadedJump = jump
         loadedToken = token
-        if pageChanged || firstLoad {
-            pendingScrollToTop = true
-        }
-        if sizeChanged || pageChanged || firstLoad {
-            setNeedsLayout()
-        }
+        if needsReflow || pendingJump || pendingReveal != nil { setNeedsLayout() }
     }
 
     // MARK: Layout
 
-    private struct LayoutKey: Equatable {
-        var viewport: CGSize
-        var scaled: CGSize
-        var side: CGFloat
-        var clearance: CGFloat
+    private func isVisible(_ index: Int) -> Bool {
+        let frame = layout.frame(index)
+        return frame.maxY * zoomScale > bounds.minY + 0.5 && frame.minY * zoomScale < bounds.maxY - 0.5
+    }
+
+    private var topY: CGFloat { -contentInset.top }
+    private var bottomY: CGFloat { max(topY, contentSize.height + contentInset.bottom - bounds.height) }
+
+    private func updateInsets() {
+        // Extra room on each side lets a left- or right-handed writer keep
+        // the page off-centre. A smaller sheet can also move vertically.
+        let room = bounds.width - contentSize.width
+        let side = max(0, room) + 0.32 * min(bounds.width, contentSize.width)
+        let vertical = max(gap, bounds.height - contentSize.height - gap)
+        let inset = UIEdgeInsets(top: vertical, left: side, bottom: vertical, right: side)
+        if contentInset != inset { contentInset = inset }
     }
 
     override func layoutSubviews() {
         super.layoutSubviews()
-        let viewport = bounds.size
-        guard viewport.width > 8, viewport.height > 8 else { return }
-
-        let pageSize = pageView.pageSize
-        let side = max(0, config.sidePadding)
-        let clearance = max(0, config.bottomClearance)
-        let scale = max(0.05, (viewport.width - side * 2) / pageSize.width)
-        let scaled = CGSize(width: pageSize.width * scale, height: pageSize.height * scale)
-
-        if abs(scale - lastScale) > 0.0005 {
-            lastScale = scale
-            pageView.apply(renderScale: scale)
-        }
-        if pageView.frame.size != scaled {
-            pageView.frame = CGRect(origin: .zero, size: scaled)
-            paperView.frame = pageView.frame
-            paperView.layer.shadowPath = UIBezierPath(rect: paperView.bounds).cgPath
-        }
-        if contentSize != scaled {
-            contentSize = scaled
-        }
-
-        // UIScrollView calls layoutSubviews on every scrolling frame (bounds.origin changes).
-        // Inset/offset math must only run when geometry actually changed, otherwise clamping
-        // contentOffset would fight rubber-band bounces and scrolling would feel stiff.
-        let key = LayoutKey(viewport: viewport, scaled: scaled, side: side, clearance: clearance)
-        guard pendingScrollToTop || key != lastLayoutKey else { return }
-        let geometryChanged = key != lastLayoutKey
-        lastLayoutKey = key
-
-        let insetX = max(0, (viewport.width - scaled.width) / 2)
-        let topPad: CGFloat = 14
-        let bottomPad: CGFloat = 14 + clearance
-        let fitsCompletely = scaled.height + topPad + bottomPad < viewport.height
-        let topInset: CGFloat = fitsCompletely
-            ? topPad + (viewport.height - scaled.height - topPad - bottomPad) / 2
-            : topPad
-        let insets = UIEdgeInsets(top: topInset, left: insetX, bottom: bottomPad, right: insetX)
-        if contentInset != insets {
-            contentInset = insets
+        let size = bounds.size
+        guard !resetting, !pages.isEmpty, size.width > 40, size.height > 40,
+              size != lastViewport || pendingJump || resetZoom || needsReflow || pendingReveal != nil else { return }
+        resetting = true
+        defer { resetting = false }
+        let oldLayout = layout
+        let center = (readingOffset.x + lastViewport.width / 2) / (layout.width * zoomScale)
+        let top = (readingOffset.y + gap) / zoomScale
+        let recenter = resetZoom || lastViewport == .zero
+        lockedX = nil
+        appendOnRelease = false
+        hint.isHidden = true
+        if size != lastViewport || resetZoom || needsReflow {
+            let previousZoom = zoomScale
+            lastViewport = size
+            if resetZoom || pendingJump { fitReference = current }
+            setZoomScale(1, animated: false)
+            layout.width = max(1, size.width - config.sidePadding * 2)
+            let whole = min(1, (size.height - 2 * gap) / layout.frame(fitReference).height)
+            minimumZoomScale = min(0.35, whole)
+            sizePaper()
+            setZoomScale(fitWholePage ? whole : resetZoom ? 1 : previousZoom, animated: false)
+            sizePaper()
         }
 
-        let minY = -topInset
-        let maxY = max(minY, scaled.height + bottomPad - viewport.height)
-        let targetY: CGFloat
-        if pendingScrollToTop {
-            pendingScrollToTop = false
-            targetY = minY
-        } else if geometryChanged {
-            // Keep the reading position across rotation / clearance changes, clamped to range.
-            targetY = min(max(contentOffset.y, minY), maxY)
+        updateInsets()
+        var x = recenter ? (contentSize.width - size.width) / 2 : center * contentSize.width - size.width / 2
+        let y: CGFloat
+        if let target = pendingReveal {
+            let pageScale = contentSize.width / max(1, pages[target.index].width)
+            let origin = layout.frame(target.index).minY * zoomScale
+            let excess = contentSize.width - size.width
+            x = excess <= 0 ? excess / 2 : min(excess, max(0, target.point.x * pageScale - size.width / 2))
+            y = contentSize.height + 2 * gap <= size.height ? (contentSize.height - size.height) / 2 :
+                min(bottomY, max(topY, origin + target.point.y * pageScale - size.height / 2))
+            pendingReveal = nil
+        } else if contentSize.height + 2 * gap <= size.height && (recenter || pendingJump || fitWholePage) {
+            y = (contentSize.height - size.height) / 2
+        } else if pendingJump || recenter {
+            let page = layout.frame(current)
+            let padding = max(gap, (size.height - page.height * zoomScale) / 2)
+            y = min(bottomY, max(topY, page.minY * zoomScale - padding))
         } else {
-            return
+            y = min(bottomY, max(topY, layout.remap(top, from: oldLayout) * zoomScale - gap))
         }
-        let targetX = -insetX
-        if abs(contentOffset.x - targetX) > 0.5 || abs(contentOffset.y - targetY) > 0.5 {
-            contentOffset = CGPoint(x: targetX, y: targetY)
+        let boundedX = max(-contentInset.left, min(x, contentSize.width - size.width + contentInset.right))
+        setContentOffset(CGPoint(x: boundedX, y: y), animated: false)
+        readingOffset = contentOffset
+        pendingJump = false
+        resetZoom = false
+        needsReflow = false
+        displaySheets(refine: true)
+        reportZoom()
+    }
+
+    // MARK: Direct manipulation
+
+    func viewForZooming(in scrollView: UIScrollView) -> UIView? { paperView }
+
+    func scrollViewWillBeginZooming(_ scrollView: UIScrollView, with view: UIView?) {
+        guard !resetting else { return }
+        drawingView?.cancelFingerInput()
+        fitWholePage = false
+        pinchInDrag = true
+        pinchAnchorY = nil
+        lockedX = nil
+        appendOnRelease = false
+    }
+
+    func scrollViewDidZoom(_ scrollView: UIScrollView) {
+        guard !resetting else { return }
+        updateInsets()
+        displaySheets()
+        if isZooming {
+            if let pinch = pinchGestureRecognizer, pinch.numberOfTouches >= 2 {
+                pinchAnchorY = pinch.location(in: self).y - bounds.minY
+            }
+            showHint("\(Int((zoomScale * 100).rounded()))%", above: true)
         }
+    }
+
+    func scrollViewDidEndZooming(_ scrollView: UIScrollView, with view: UIView?, atScale scale: CGFloat) {
+        guard !resetting else { return }
+        hint.isHidden = true
+        resetting = true
+        let oldLayout = layout
+        let pivot = pinchAnchorY ?? bounds.height / 2
+        pinchAnchorY = nil
+        let anchor = (bounds.minY + pivot) / zoomScale
+        let x = contentOffset.x
+        sizePaper()
+        let y = layout.remap(anchor, from: oldLayout) * zoomScale - pivot
+        setContentOffset(CGPoint(x: x, y: min(bottomY, max(topY, y))), animated: false)
+        readingOffset = contentOffset
+        displaySheets(refine: true)
+        resetting = false
+        followReader(settled: !isDragging && !isDecelerating)
+        reportZoom()
+    }
+
+    func scrollViewWillBeginDragging(_ scrollView: UIScrollView) {
+        drawingView?.cancelFingerInput()
+        pinchInDrag = isZooming || pinchGestureRecognizer?.state == .changed
+        lockedX = !pinchInDrag && panGestureRecognizer.numberOfTouches == 1 ? contentOffset.x : nil
+        armed = false
+        appendOnRelease = false
+    }
+
+    private func showHint(_ text: String, above: Bool) {
+        hint.text = text
+        hint.sizeToFit()
+        hint.bounds.size.width += 28
+        hint.bounds.size.height += 12
+        hint.layer.cornerRadius = hint.bounds.height / 2
+        hint.center = CGPoint(x: bounds.midX, y: above ? bounds.minY + 30 : bounds.maxY - 30)
+        hint.isHidden = false
+    }
+
+    private func followReader(settled: Bool) {
+        guard !pages.isEmpty, !pendingJump, !needsReflow, pendingReveal == nil else { return }
+        let index = layout.nearest(bounds.midY / zoomScale)
+        if index != current || settled {
+            current = index
+            onRead?(pages[index].id, settled)
+        }
+        if settled {
+            hint.isHidden = true
+        } else if !isZooming && pages.count > 1 {
+            showHint("\(index + 1) / \(pages.count)", above: false)
+        }
+    }
+
+    func scrollViewDidScroll(_ scrollView: UIScrollView) {
+        guard !resetting else { return }
+        if panGestureRecognizer.numberOfTouches > 1 { lockedX = nil }
+        if let x = lockedX, !isZooming, abs(contentOffset.x - x) > 0.01 {
+            contentOffset.x = x
+        }
+        if bounds.size == lastViewport && (isDragging || isDecelerating || isZooming) {
+            readingOffset = contentOffset
+            displaySheets()
+            followReader(settled: false)
+        }
+        guard isDragging, !pinchInDrag, !isZooming else { return }
+        let pull = contentOffset.y - bottomY
+        let delta = panGestureRecognizer.translation(in: self)
+        let vertical = -delta.y > abs(delta.x)
+        let ready = vertical && pull >= 52
+        if !armed && ready { feedback.selectionChanged() }
+        armed = ready
+        if vertical && pull > 15 {
+            showHint(ready ? "松手新建一页" : "继续上拉，新建一页", above: false)
+        } else if pages.count == 1 {
+            hint.isHidden = true
+        }
+    }
+
+    func scrollViewWillEndDragging(_ scrollView: UIScrollView, withVelocity velocity: CGPoint,
+                                   targetContentOffset: UnsafeMutablePointer<CGPoint>) {
+        if let x = lockedX { targetContentOffset.pointee.x = x }
+        guard !pinchInDrag, !isZooming, armed, contentOffset.y - bottomY >= 52,
+              panGestureRecognizer.state != .cancelled else { return }
+        appendOnRelease = true
+        targetContentOffset.pointee = contentOffset
+    }
+
+    func scrollViewDidEndDragging(_ scrollView: UIScrollView, willDecelerate decelerate: Bool) {
+        hint.isHidden = true
+        if !decelerate {
+            lockedX = nil
+            if !isZooming {
+                displaySheets(refine: true)
+                followReader(settled: true)
+            }
+        }
+        if appendOnRelease && !pinchInDrag && panGestureRecognizer.state != .cancelled {
+            appendOnRelease = false
+            onAppend?()
+        }
+    }
+
+    func scrollViewDidEndDecelerating(_ scrollView: UIScrollView) {
+        lockedX = nil
+        readingOffset = contentOffset
+        displaySheets(refine: true)
+        followReader(settled: true)
+    }
+
+    // MARK: Apple Pencil. Follow the action chosen in iPadOS Settings.
+
+    func pencilInteractionDidTap(_ interaction: UIPencilInteraction) {
+        onPencilAction?(UIPencilInteraction.preferredTapAction)
+    }
+
+    @available(iOS 17.5, *)
+    func pencilInteraction(_ interaction: UIPencilInteraction, didReceiveTap tap: UIPencilInteraction.Tap) {
+        onPencilAction?(UIPencilInteraction.preferredTapAction)
+    }
+
+    @available(iOS 17.5, *)
+    func pencilInteraction(_ interaction: UIPencilInteraction, didReceiveSqueeze squeeze: UIPencilInteraction.Squeeze) {
+        guard squeeze.phase == .ended else { return }
+        onPencilAction?(UIPencilInteraction.preferredSqueezeAction)
     }
 }

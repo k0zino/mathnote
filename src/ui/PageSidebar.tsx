@@ -1,74 +1,80 @@
 import { Plus, Trash } from 'lucide-react'
-import { useEffect, useRef } from 'react'
+import { memo, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { drawStrokesRegion } from '../ink/render'
-import type { PageData } from '../notebook'
+import type { PageData, Paper } from '../notebook'
 import { renderPageRegion } from '../pageRender'
 import type { PdfSource } from '../pdf'
 
 const THUMB_WIDTH = 128
-const backgroundCache = new Map<string, HTMLCanvasElement>()
-
-function cacheBackground(key: string, canvas: HTMLCanvasElement): void {
-  if (backgroundCache.size > 200) {
-    const oldest = backgroundCache.keys().next().value
-    if (oldest) backgroundCache.delete(oldest)
-  }
-  backgroundCache.set(key, canvas)
-}
 
 interface ThumbnailProps {
   page: PageData
+  paper: Paper
   pdf: PdfSource | undefined
-  version: number
 }
 
-function Thumbnail({ page, pdf, version }: ThumbnailProps) {
+const Thumbnail = memo(function Thumbnail({ page, paper, pdf }: ThumbnailProps) {
   const ref = useRef<HTMLCanvasElement>(null)
+  const [visible, setVisible] = useState(false)
+  const background = useRef<HTMLCanvasElement | null>(null)
 
   useEffect(() => {
-    let cancelled = false
+    const canvas = ref.current
+    if (!canvas) return
+    const observer = new IntersectionObserver(
+      ([entry]) => setVisible(entry.isIntersecting),
+      { root: canvas.closest('.page-list'), rootMargin: '240px 0px' },
+    )
+    observer.observe(canvas)
+    return () => observer.disconnect()
+  }, [])
+
+  useEffect(() => {
+    background.current = null
+  }, [paper, pdf, page.id])
+
+  useEffect(() => {
+    if (!visible) {
+      background.current = null
+      if (ref.current) ref.current.width = ref.current.height = 0
+      return
+    }
+    const controller = new AbortController()
+    const { signal } = controller
     const scale = THUMB_WIDTH / page.width
     const rect = { x: 0, y: 0, w: page.width, h: page.height }
-    const key =
-      page.background && pdf
-        ? `${pdf.id}:${page.background.pageNumber}:${THUMB_WIDTH}`
-        : `blank:${page.id}:${THUMB_WIDTH}`
 
     const draw = async () => {
-      // PDF 背景按页缓存，写笔迹时只重画墨迹层
-      let background = backgroundCache.get(key)
-      if (!background) {
-        background = await renderPageRegion(page, pdf, rect, scale, false)
-        cacheBackground(key, background)
-      }
-      if (cancelled) return
+      const source = background.current ?? await renderPageRegion(page, pdf, rect, scale, false, undefined, paper, signal)
+      if (signal.aborted) return
+      background.current = source
 
       const canvas = ref.current
       if (!canvas) return
-      canvas.width = background.width
-      canvas.height = background.height
+      canvas.width = source.width
+      canvas.height = source.height
 
       const context = canvas.getContext('2d')
       if (!context) return
-      context.drawImage(background, 0, 0)
+      context.drawImage(source, 0, 0)
       context.setTransform(scale, 0, 0, scale, 0, 0)
       drawStrokesRegion(context, page.strokes, rect)
     }
 
-    draw().catch((error) => console.error('页面缩略图渲染失败', error))
+    draw().catch((error) => { if (!signal.aborted) console.error('页面缩略图渲染失败', error) })
 
     return () => {
-      cancelled = true
+      controller.abort()
     }
-  }, [page, pdf, version])
+  }, [visible, page, paper, pdf])
 
-  return <canvas ref={ref} className="thumb-canvas" />
-}
+  return <canvas ref={ref} className="thumb-canvas" style={{ aspectRatio: page.width / page.height }} />
+})
 
 interface PageSidebarProps {
   pages: PageData[]
+  paper: Paper
   current: number
-  version: number
   hidden?: boolean
   getPdf: (page: PageData) => PdfSource | undefined
   onSelect: (index: number) => void
@@ -77,6 +83,21 @@ interface PageSidebarProps {
 }
 
 export function PageSidebar(props: PageSidebarProps) {
+  const list = useRef<HTMLDivElement>(null)
+  const active = props.pages[props.current]?.id
+  // Keep the page visible on open or page change. Scrolling the thumbnail
+  // rail independently, drawing, and resizing the notebook do not refocus it.
+  useLayoutEffect(() => {
+    const rail = list.current
+    const item = rail?.querySelector('.active')
+    if (props.hidden || !rail || !item) return
+    const bounds = rail.getBoundingClientRect()
+    const rect = item.getBoundingClientRect()
+    if (rect.top < bounds.top || rect.bottom > bounds.bottom) {
+      rail.scrollTop += rect.top - bounds.top - Math.max(0, (bounds.height - rect.height) / 2)
+    }
+  }, [props.hidden, props.current, active])
+
   return (
     <aside
       className={`sidebar ${props.hidden ? 'is-collapsed' : ''}`}
@@ -87,14 +108,14 @@ export function PageSidebar(props: PageSidebarProps) {
         <span className="count">{props.pages.length}</span>
       </div>
 
-      <div className="page-list">
-        {props.pages.map((page, index) => (
+      <div className="page-list" ref={list}>
+        {!props.hidden && props.pages.map((page, index) => (
           <div
             key={page.id}
             className={`page-item ${index === props.current ? 'active' : ''}`}
             onClick={() => props.onSelect(index)}
           >
-            <Thumbnail page={page} pdf={props.getPdf(page)} version={props.version} />
+            <Thumbnail page={page} pdf={props.getPdf(page)} paper={props.paper} />
             <div className="page-item-foot">
               <span>第 {index + 1} 页</span>
               {props.pages.length > 1 && (

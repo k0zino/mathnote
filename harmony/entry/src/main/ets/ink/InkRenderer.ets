@@ -19,7 +19,7 @@ export function alphaForBrush(brush: number): number {
   return brush === 3 ? HIGHLIGHTER_ALPHA : 1.0;
 }
 
-export function drawInkCommands(ctx: CanvasRenderingContext2D, commands: number[], color: string,
+export function drawInkCommands(ctx: CanvasRenderer, commands: number[], color: string,
   transform: PageTransform, alpha: number): void {
   if (commands.length < COMMAND_STRIDE) {
     return;

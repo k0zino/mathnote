@@ -201,6 +201,7 @@ function summarizeTokenError(payload, fallback) {
 async function requestToken(body) {
   const response = await fetch(`${AUTH_ISSUER}/oauth/token`, {
     method: 'POST',
+    redirect: 'error',
     headers: {
       accept: 'application/json',
       'content-type': 'application/x-www-form-urlencoded',
@@ -265,6 +266,7 @@ async function doRefreshCodexTokens(staleAccessToken) {
   try {
     const response = await fetch(`${issuer}/oauth/token`, {
       method: 'POST',
+      redirect: 'error',
       headers: {
         accept: 'application/json',
         'content-type': 'application/x-www-form-urlencoded',

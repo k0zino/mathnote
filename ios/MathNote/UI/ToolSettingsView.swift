@@ -8,7 +8,7 @@ struct ToolSettingsView: View {
     let isRegular: Bool
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 14) {
+        VStack(alignment: .leading, spacing: 12) {
             header
 
             if let brush = settings.tool.brush {
@@ -16,7 +16,7 @@ struct ToolSettingsView: View {
                     .frame(height: 54)
                     .frame(maxWidth: .infinity)
                     .background(
-                        RoundedRectangle(cornerRadius: 12, style: .continuous).fill(Theme.surface2)
+                        RoundedRectangle(cornerRadius: 12, style: .continuous).fill(Color.white)
                     )
                     .overlay(
                         RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(Theme.border, lineWidth: 1)
@@ -44,10 +44,10 @@ struct ToolSettingsView: View {
         HStack(alignment: .center, spacing: 8) {
             VStack(alignment: .leading, spacing: 2) {
                 Text("\(settings.tool.label)设置")
-                    .font(.system(size: 17, weight: .bold))
+                    .font(.adwaita(.headline).bold())
                     .foregroundStyle(Theme.text)
                 Text(subtitle(for: settings.tool))
-                    .font(.system(size: 12))
+                    .font(.adwaita(.caption))
                     .foregroundStyle(Theme.text2)
                     .lineLimit(2)
             }
@@ -60,6 +60,7 @@ struct ToolSettingsView: View {
                     .foregroundStyle(Theme.text2)
                     .frame(width: 28, height: 28)
                     .background(Circle().fill(Theme.surface3))
+                    .frame(width: 44, height: 44).contentShape(Rectangle())
             }
             .buttonStyle(PressableButtonStyle(scale: 0.9))
             .accessibilityLabel("关闭")
@@ -81,15 +82,15 @@ struct ToolSettingsView: View {
     private func colorSection(brush: InkBrush) -> some View {
         VStack(alignment: .leading, spacing: 8) {
             Text("颜色")
-                .font(.system(size: 12, weight: .semibold))
+                .font(.adwaita(.caption).weight(.semibold))
                 .foregroundStyle(Theme.text3)
-            HStack(spacing: 8) {
+            HStack(spacing: 4) {
                 ForEach(settings.palette(for: brush), id: \.self) { hex in
                     swatch(hex: hex)
                 }
                 ColorPicker("自定义颜色", selection: customColorBinding, supportsOpacity: false)
                     .labelsHidden()
-                    .frame(width: 34, height: 34)
+                    .frame(width: 44, height: 44)
                     .accessibilityLabel("自定义颜色")
                 Spacer(minLength: 0)
             }
@@ -106,14 +107,12 @@ struct ToolSettingsView: View {
                 if selected {
                     Image(systemName: "checkmark")
                         .font(.system(size: 11, weight: .heavy))
-                        .foregroundStyle(InkColor.luminance(of: hex) > 0.62 ? Theme.text : Color.white)
+                        .foregroundStyle(InkColor.luminance(of: hex) > 0.62 ? Color.black : Color.white)
                 }
             }
-            .frame(width: 30, height: 30)
-            .overlay(Circle().strokeBorder(Theme.text.opacity(0.10), lineWidth: 1))
-            .padding(3)
-            .overlay(Circle().strokeBorder(Theme.accent, lineWidth: 2).opacity(selected ? 1 : 0))
-            .contentShape(Circle())
+            .frame(width: 26, height: 26)
+            .overlay(Circle().strokeBorder(Theme.text.opacity(0.22), lineWidth: 0.75))
+            .frame(width: 44, height: 44).contentShape(Rectangle())
         }
         .buttonStyle(PressableButtonStyle(scale: 0.9))
         .accessibilityLabel("颜色 \(hex)")
@@ -126,11 +125,11 @@ struct ToolSettingsView: View {
         VStack(alignment: .leading, spacing: 8) {
             HStack {
                 Text("粗细")
-                    .font(.system(size: 12, weight: .semibold))
+                    .font(.adwaita(.caption).weight(.semibold))
                     .foregroundStyle(Theme.text3)
                 Spacer()
                 Text(String(format: "%.1f×", settings.currentSize))
-                    .font(.system(size: 12, weight: .semibold))
+                    .font(.adwaita(.caption).weight(.semibold))
                     .foregroundStyle(Theme.text2)
                     .monospacedDigit()
             }
@@ -145,28 +144,25 @@ struct ToolSettingsView: View {
                     .font(.system(size: 10, weight: .bold))
                     .foregroundStyle(Theme.text3)
             }
-            HStack(spacing: 8) {
+            HStack(spacing: 0) {
                 ForEach(ToolSettings.presetSizes) { preset in
-                    let selected = abs(settings.currentSize - preset.size) < 0.08
+                    let selected = abs(settings.currentSize - preset.size) < 0.01
                     Button {
                         settings.setSize(preset.size)
                     } label: {
-                        Text(preset.label)
-                            .font(.system(size: 12, weight: .semibold))
-                            .foregroundStyle(selected ? Theme.accent : Theme.text2)
-                            .frame(maxWidth: .infinity)
-                            .frame(height: 28)
-                            .background(
-                                RoundedRectangle(cornerRadius: 8, style: .continuous)
-                                    .fill(selected ? Theme.accent.opacity(0.12) : Theme.surface2)
-                            )
-                            .overlay(
-                                RoundedRectangle(cornerRadius: 8, style: .continuous)
-                                    .strokeBorder(selected ? Theme.accent.opacity(0.35) : Theme.border, lineWidth: 1)
-                            )
+                        HStack(spacing: 8) {
+                            Capsule().fill(Color(uiColor: .label).opacity(selected ? 1 : 0.60))
+                                .frame(width: 19, height: preset.size * 3)
+                            Text(preset.label).font(.adwaita(.subheadline))
+                        }
+                        .foregroundStyle(selected ? Theme.text : Theme.text2)
+                        .frame(maxWidth: .infinity).frame(height: 34)
+                        .background(Color(uiColor: .label).opacity(selected ? 0.10 : 0), in: Capsule())
+                        .frame(height: 44).contentShape(Rectangle())
                     }
                     .buttonStyle(PressableButtonStyle(scale: 0.96))
                     .accessibilityLabel("粗细\(preset.label)")
+                    .accessibilityAddTraits(selected ? .isSelected : [])
                 }
             }
         }
@@ -189,11 +185,11 @@ struct ToolSettingsView: View {
                 VStack(alignment: .leading, spacing: 6) {
                     HStack {
                         Text("橡皮大小")
-                            .font(.system(size: 12, weight: .semibold))
+                            .font(.adwaita(.caption).weight(.semibold))
                             .foregroundStyle(Theme.text3)
                         Spacer()
                         Text("\(Int(settings.eraserRadius.rounded()))")
-                            .font(.system(size: 12, weight: .semibold))
+                            .font(.adwaita(.caption).weight(.semibold))
                             .foregroundStyle(Theme.text2)
                             .monospacedDigit()
                     }
@@ -202,8 +198,8 @@ struct ToolSettingsView: View {
                         .accessibilityLabel("橡皮大小")
                 }
             }
-            Text("提示：选中橡皮后，直接用 Apple Pencil 或手指划过要移除的笔迹即可。")
-                .font(.system(size: 12))
+            Text("用橡皮划过要移除的笔迹，松开后可一次撤销。")
+                .font(.adwaita(.caption))
                 .foregroundStyle(Theme.text2)
                 .fixedSize(horizontal: false, vertical: true)
         }
@@ -221,12 +217,12 @@ struct ToolSettingsView: View {
         Toggle(isOn: pencilOnlyBinding) {
             VStack(alignment: .leading, spacing: 3) {
                 Text("仅 Apple Pencil 书写")
-                    .font(.system(size: 14, weight: .semibold))
+                    .font(.adwaita(.subheadline, size: 14).weight(.semibold))
                     .foregroundStyle(Theme.text)
                 Text(settings.allowFingerDrawing
                      ? "已关闭：手指也能书写，双指拖动页面"
-                     : "已开启：手掌防误触，手指只用于滚动页面")
-                    .font(.system(size: 12))
+                     : "已开启：单指滚动，点「圈选提问」后也能用手指圈题")
+                    .font(.adwaita(.caption))
                     .foregroundStyle(Theme.text2)
                     .fixedSize(horizontal: false, vertical: true)
             }

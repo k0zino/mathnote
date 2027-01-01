@@ -7,13 +7,17 @@
   "scripts": {
     "dev": "node scripts/dev.mjs",
     "build": "vite build",
+    "render:tools": "node scripts/render-tools.cjs",
     "typecheck": "tsc --noEmit",
     "test:ai": "node scripts/test-ai.cjs",
     "test:codex": "node scripts/test-codex-auth.cjs",
     "test:latex": "node scripts/test-latex.mjs",
     "test:ink": "node scripts/test-ink.mjs",
+    "test:workspace": "node scripts/test-workspace.mjs",
     "test:android-core": "bash android/core/test.sh",
+    "test:ios": "bash ios/Tests/run.sh",
     "test:harmony-core": "bash harmony/tools/host_test/run_host_test.sh",
+    "test:harmony": "node harmony/tools/host_test/workspace.mjs",
     "package:pacman": "bash scripts/package-pacman.sh",
     "package:win": "npm run build && electron-builder --win portable --x64",
     "package:mac": "npm run build && electron-builder --mac",
@@ -32,6 +36,7 @@
     "remark-math": "^6.0.0"
   },
   "devDependencies": {
+    "@resvg/resvg-js": "^2.6.2",
     "@types/react": "^19.3.0",
     "@types/react-dom": "^19.3.0",
     "electron": "^44.7.0",
@@ -48,7 +53,8 @@
     },
     "files": [
       "dist/**/*",
-      "electron/**/*"
+      "electron/**/*",
+      "!**/node_modules/**"
     ],
     "afterPack": "scripts/after-pack.cjs",
     "mac": {

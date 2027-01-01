@@ -22,6 +22,16 @@ export default class EntryAbility extends UIAbility {
         hilog.error(DOMAIN, TAG, 'Failed to load the content. Cause: %{public}s', JSON.stringify(err));
         return;
       }
+      try {
+        const ui = windowStage.getMainWindowSync().getUIContext();
+        ui.getFont().registerFont({
+          familyName: 'AdwaitaSans',
+          familySrc: $rawfile('fonts/AdwaitaSans-Regular.ttf')
+        });
+        this.context.getApplicationContext().setFont('AdwaitaSans');
+      } catch {
+        hilog.warn(DOMAIN, TAG, 'Could not register Adwaita Sans; using the system font.');
+      }
       hilog.info(DOMAIN, TAG, 'Succeeded in loading the content.');
     });
   }

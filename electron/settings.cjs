@@ -37,19 +37,20 @@ function getSettings() {
 function setSettings(settings) {
   const { apiKey, ...rest } = settings || {}
   const data = { ...DEFAULTS, ...rest }
+  delete data.apiKeyEnc
 
-  try {
-    if (apiKey && safeStorage.isEncryptionAvailable()) {
-      data.apiKeyEnc = safeStorage.encryptString(apiKey).toString('base64')
-    } else {
-      data.apiKey = apiKey || ''
+  if (apiKey) {
+    // Never fall back to writing a plaintext key. The editor keeps the
+    // settings in memory and tells the user if secure storage is unavailable.
+    if (!safeStorage.isEncryptionAvailable() ||
+        (process.platform === 'linux' && safeStorage.getSelectedStorageBackend() === 'basic_text')) {
+      throw new Error('系统密钥存储不可用')
     }
-  } catch {
-    data.apiKey = apiKey || ''
+    data.apiKeyEnc = safeStorage.encryptString(apiKey).toString('base64')
   }
 
   fs.mkdirSync(path.dirname(settingsPath()), { recursive: true })
-  fs.writeFileSync(settingsPath(), JSON.stringify(data, null, 2))
+  fs.writeFileSync(settingsPath(), JSON.stringify(data, null, 2), { mode: 0o600 })
   return getSettings()
 }
 

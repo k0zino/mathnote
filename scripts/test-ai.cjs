@@ -11,6 +11,7 @@ let codexRequest = null
 let codexErrorRequest = null
 let codex401OldToken = ''
 const codex401Requests = []
+let forwarded = false
 
 function fakeJwt(payload) {
   const encode = (value) => Buffer.from(JSON.stringify(value)).toString('base64url')
@@ -25,6 +26,18 @@ const server = http.createServer((request, response) => {
   request.on('end', () => {
     const payload = JSON.parse(body || '{}')
 
+    if (request.url.startsWith('/redirect/')) {
+      response.writeHead(307, { location: '/unexpected' })
+      response.end()
+      return
+    }
+    if (request.url === '/unexpected') forwarded = true
+    if (request.url === '/limited/chat/completions') {
+      response.writeHead(429)
+      response.end(`rate limited: ${body}`)
+      return
+    }
+
     if (request.url === '/v1/chat/completions') {
       openaiBody = payload
       response.writeHead(200, { 'content-type': 'text/event-stream' })
@@ -37,8 +50,8 @@ const server = http.createServer((request, response) => {
 
     if (request.url === '/multiline/chat/completions') {
       response.writeHead(200, { 'content-type': 'text/event-stream' })
-      response.write('data: {"choices":[\n')
-      response.write('data: {"delta":{"content":"多行"}}]}\n\n')
+      response.write('data: {"choices":[\r\n')
+      response.write('data: {"delta":{"content":"多行"}}]}\r\n\r\n')
       response.end('data: {"choices":[{"delta":{"content":" 事件"}}]}')
       return
     }
@@ -143,6 +156,18 @@ server.listen(0, '127.0.0.1', async () => {
       { signal, onDelta: (text) => (multilineText += text) },
     )
     assert.strictEqual(multilineText, '多行 事件')
+
+    for (const provider of ['openai', 'anthropic']) {
+      await assert.rejects(streamChat({
+        settings: { provider, baseUrl: `${base}/redirect`, apiKey: 'key', model: 'mock' },
+        messages: [{ role: 'user', content: '题目', images: [image] }],
+      }, { signal, onDelta: () => {} }))
+    }
+    assert.strictEqual(forwarded, false, 'redirect must not forward a request body or credential')
+    await assert.rejects(streamChat({
+      settings: { provider: 'openai', baseUrl: `${base}/limited`, model: 'mock' },
+      messages: [{ role: 'user', content: '题目', images: [image] }],
+    }, { signal, onDelta: () => {} }), error => /429/.test(error.message) && !error.message.includes(image))
 
     let anthropicText = ''
     await streamChat(

@@ -2,10 +2,11 @@ package cn.mathnote
 
 import android.content.Context
 import cn.mathnote.data.NotebookStore
+import cn.mathnote.data.PdfPaper
 import cn.mathnote.ink.InkStroke
 import cn.mathnote.ink.PAGE_HEIGHT
 import cn.mathnote.ink.PAGE_WIDTH
-import cn.mathnote.ink.copyInkStroke
+import cn.mathnote.ink.Paper
 import java.io.IOException
 import java.util.UUID
 
@@ -14,6 +15,7 @@ data class NotePage(
     val width: Float = PAGE_WIDTH,
     val height: Float = PAGE_HEIGHT,
     val strokes: List<InkStroke> = emptyList(),
+    val pdfIndex: Int? = null,
 )
 
 data class Notebook(
@@ -21,6 +23,7 @@ data class Notebook(
     val name: String,
     val pages: List<NotePage>,
     val currentPageId: String = pages.first().id,
+    val paper: Paper = Paper.Plain,
 )
 
 private data class NotebookSnapshot(
@@ -75,15 +78,25 @@ class NotebookController(context: Context) {
     val canRedo: Boolean
         get() = history().redo.isNotEmpty()
 
-    fun replaceCurrentStrokes(strokes: List<InkStroke>) {
+    fun replacePageStrokes(pageId: String, strokes: List<InkStroke>) {
+        // A pen can land on either visible page before the scroll midpoint
+        // crosses the gutter. Give undo the same target as the pen.
+        if (currentNotebook.pages.none { it.id == pageId }) return
+        followPage(pageId, settled = false)
         recordHistory()
-        replaceCurrentPage(currentPage.copy(strokes = copyStrokes(strokes)))
+        replaceCurrentPage(currentPage.copy(strokes = strokes.toList()))
         persist()
     }
 
     fun clearCurrentPage() {
         if (currentPage.strokes.isEmpty()) return
-        replaceCurrentStrokes(emptyList())
+        replacePageStrokes(currentPage.id, emptyList())
+    }
+
+    fun setPaper(paper: Paper) {
+        if (currentNotebook.paper == paper) return
+        replaceCurrentNotebook(currentNotebook.copy(paper = paper))
+        persist()
     }
 
     fun addPage() {
@@ -112,10 +125,22 @@ class NotebookController(context: Context) {
         persist()
     }
 
+    private var readingChanged = false
+
+    // Highlight thumbnails while scrolling; write the library only at rest.
+    fun followPage(pageId: String, settled: Boolean): Boolean {
+        val changed = currentNotebook.currentPageId != pageId
+        if (changed) {
+            if (currentNotebook.pages.none { it.id == pageId }) return false
+            replaceCurrentNotebook(currentNotebook.copy(currentPageId = pageId))
+            readingChanged = true
+        }
+        if (settled && readingChanged) persist()
+        return changed
+    }
+
     fun selectPage(pageId: String) {
-        if (currentPage.id == pageId || currentNotebook.pages.none { it.id == pageId }) return
-        replaceCurrentNotebook(currentNotebook.copy(currentPageId = pageId))
-        persist()
+        followPage(pageId, settled = true)
     }
 
     fun createNotebook() {
@@ -129,6 +154,36 @@ class NotebookController(context: Context) {
         items += notebook
         activeNotebookId = notebook.id
         persist()
+    }
+
+    fun addImportedNotebook(notebook: Notebook): Boolean {
+        val previous = activeNotebookId
+        items += notebook
+        activeNotebookId = notebook.id
+        persist()
+        if (!persistenceFailed) return true
+        items.removeAt(items.lastIndex)
+        activeNotebookId = previous
+        return false
+    }
+
+    fun deleteNotebook(context: Context, id: String) {
+        val index = items.indexOfFirst { it.id == id }
+        if (index == -1) return
+        val previous = activeNotebookId
+        val deleted = items.removeAt(index)
+        val empty = items.isEmpty()
+        if (empty) items.add(Notebook(newId(), "未命名笔记", listOf(blankPage())))
+        if (id == previous) activeNotebookId = items.first().id
+        persist()
+        if (persistenceFailed) {
+            if (empty) items.clear()
+            items.add(index, deleted)
+            activeNotebookId = previous
+        } else {
+            histories.remove(id)
+            PdfPaper.delete(context, id)
+        }
     }
 
     fun openNotebook(notebookId: String) {
@@ -147,8 +202,9 @@ class NotebookController(context: Context) {
     fun undo(): Boolean {
         val history = history()
         if (history.undo.isEmpty()) return false
-        history.redo.addLast(snapshot())
-        restore(history.undo.removeLast())
+        val entry = history.undo.removeLast()
+        history.redo.addLast(snapshot(entry))
+        restore(entry)
         persist()
         return true
     }
@@ -156,18 +212,23 @@ class NotebookController(context: Context) {
     fun redo(): Boolean {
         val history = history()
         if (history.redo.isEmpty()) return false
-        history.undo.addLast(snapshot())
-        restore(history.redo.removeLast())
+        val entry = history.redo.removeLast()
+        history.undo.addLast(snapshot(entry))
+        restore(entry)
         persist()
         return true
     }
 
     private fun history() = histories.getOrPut(activeNotebookId) { NotebookHistory() }
 
-    private fun snapshot() = NotebookSnapshot(
-        pages = currentNotebook.pages.map(::copyPage),
-        currentPageId = currentNotebook.currentPageId,
-    )
+    // Page edits replace the page list, so a snapshot shares every unchanged
+    // stroke. Both directions of an ink edit target the original sheet, even
+    // when the reader has scrolled away before pressing undo/redo.
+    private fun snapshot(reverse: NotebookSnapshot? = null): NotebookSnapshot {
+        val notebook = currentNotebook
+        val target = reverse?.takeIf { it.pages.size == notebook.pages.size }?.currentPageId
+        return NotebookSnapshot(notebook.pages, target ?: notebook.currentPageId)
+    }
 
     private fun recordHistory() {
         val history = history()
@@ -179,7 +240,7 @@ class NotebookController(context: Context) {
     private fun restore(snapshot: NotebookSnapshot) {
         replaceCurrentNotebook(
             currentNotebook.copy(
-                pages = snapshot.pages.map(::copyPage),
+                pages = snapshot.pages,
                 currentPageId = snapshot.currentPageId,
             ),
         )
@@ -202,6 +263,7 @@ class NotebookController(context: Context) {
     }
 
     private fun persist() {
+        readingChanged = false
         persistenceFailed = try {
             store.save(items, activeNotebookId)
             false
@@ -216,7 +278,3 @@ class NotebookController(context: Context) {
 
     private fun newId(): String = UUID.randomUUID().toString()
 }
-
-private fun copyPage(page: NotePage): NotePage = page.copy(strokes = copyStrokes(page.strokes))
-
-private fun copyStrokes(strokes: List<InkStroke>): List<InkStroke> = strokes.map(::copyInkStroke)

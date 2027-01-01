@@ -1,6 +1,27 @@
 import SwiftUI
 import UIKit
 
+extension Font {
+    /// Use the iOS base size for each style and let Dynamic Type scale it once.
+    static func adwaita(_ style: Font.TextStyle, size: CGFloat? = nil) -> Font {
+        let standard = UITraitCollection(preferredContentSizeCategory: .large)
+        let uiStyle: UIFont.TextStyle
+        switch style {
+        case .headline: uiStyle = .headline
+        case .subheadline: uiStyle = .subheadline
+        case .callout: uiStyle = .callout
+        case .footnote: uiStyle = .footnote
+        case .caption: uiStyle = .caption1
+        case .caption2: uiStyle = .caption2
+        case .title3: uiStyle = .title3
+        default: uiStyle = .body
+        }
+        let points = size ?? UIFont.preferredFont(forTextStyle: uiStyle, compatibleWith: standard).pointSize
+        let font = Font.custom("AdwaitaSans", size: points, relativeTo: style)
+        return style == .headline ? font.weight(.semibold) : font
+    }
+}
+
 /// System colors follow the window's appearance; ink and paper stay color-accurate.
 enum Theme {
     static let accentHex = "#3b64dc"
@@ -13,7 +34,7 @@ enum Theme {
     static let border = Color(uiColor: .separator)
     static let borderStrong = Color(uiColor: .opaqueSeparator)
     static let text = Color.primary
-    static let text2 = Color.secondary
+    static let text2 = Color(uiColor: .secondaryLabel)
     static let text3 = Color(uiColor: .secondaryLabel)
     static let danger = Color.red
     static let dangerSoft = Color.red.opacity(0.12)

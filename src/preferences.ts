@@ -14,7 +14,7 @@ export interface RecentDocument {
 export interface AppPreferences {
   themeColor: string
   animations: boolean
-  /** 数位板模式：仅接受压感笔 / 橡皮端，忽略鼠标和手指，避免误触 */
+  /** 数位板模式：仅数位笔可书写和擦除；手指仍可滚动或主动圈选。 */
   penOnly: boolean
   brushes: Record<StrokeTool, ToolStyle>
   recents: RecentDocument[]

@@ -3,7 +3,7 @@
 
 import { common } from '@kit.AbilityKit';
 import { util } from '@kit.ArkTS';
-import { InkStroke, NotePage, Notebook, NotebookLibrary } from './Types';
+import { InkStroke, NotePage, Notebook, NotebookLibrary, Paper } from './Types';
 import { NotebookStore } from './NotebookStore';
 
 const MAX_HISTORY: number = 50;
@@ -18,12 +18,14 @@ class NotebookHistory {
   redo: NotebookSnapshot[] = [];
 }
 
-// Committed strokes are never mutated in place, so history snapshots can share
-// stroke instances and only copy the page / stroke arrays.
-function copyPageForHistory(page: NotePage): NotePage {
+// Replace only the edited page. All other pages and their stroke arrays can
+// be shared across history, even in a long textbook.
+function withStrokes(page: NotePage, strokes: InkStroke[]): NotePage {
   const copy = new NotePage();
   copy.id = page.id;
-  copy.strokes = page.strokes.slice();
+  copy.pdfIndex = page.pdfIndex;
+  copy.height = page.height;
+  copy.strokes = strokes;
   return copy;
 }
 
@@ -41,6 +43,7 @@ export class NotebookController {
   private store: NotebookStore | null = null;
   private library: NotebookLibrary = new NotebookLibrary();
   private histories: Map<string, NotebookHistory> = new Map();
+  private readingChanged: boolean = false;
   persistenceFailed: boolean = false;
   lastSavedAt: number = 0;
 
@@ -180,13 +183,12 @@ export class NotebookController {
     return created;
   }
 
-  private snapshot(notebook: Notebook): NotebookSnapshot {
+  private snapshot(notebook: Notebook, reverse?: NotebookSnapshot): NotebookSnapshot {
     const snap = new NotebookSnapshot();
-    snap.currentPageId = notebook.currentPageId;
-    snap.pages = [];
-    for (let i = 0; i < notebook.pages.length; i++) {
-      snap.pages.push(copyPageForHistory(notebook.pages[i]));
-    }
+    // Scrolling away after an edit must not retarget the opposite action.
+    snap.currentPageId = reverse && reverse.pages.length === notebook.pages.length ?
+      reverse.currentPageId : notebook.currentPageId;
+    snap.pages = notebook.pages.slice();
     return snap;
   }
 
@@ -200,11 +202,7 @@ export class NotebookController {
   }
 
   private restore(notebook: Notebook, snap: NotebookSnapshot): void {
-    const pages: NotePage[] = [];
-    for (let i = 0; i < snap.pages.length; i++) {
-      pages.push(copyPageForHistory(snap.pages[i]));
-    }
-    notebook.pages = pages;
+    notebook.pages = snap.pages;
     notebook.currentPageId = snap.currentPageId;
     notebook.updatedAt = Date.now();
   }
@@ -217,6 +215,20 @@ export class NotebookController {
     this.library.currentNotebookId = notebook.id;
     this.persist();
     return notebook;
+  }
+
+  addImportedNotebook(notebook: Notebook): boolean {
+    const previous = this.library.currentNotebookId;
+    this.library.notebooks.unshift(notebook);
+    this.library.currentNotebookId = notebook.id;
+    this.persist();
+    if (this.persistenceFailed) {
+      this.library.notebooks.shift();
+      this.library.currentNotebookId = previous;
+      this.store?.removeOriginal(notebook.id);
+      return false;
+    }
+    return true;
   }
 
   renameNotebook(id: string, name: string): void {
@@ -262,8 +274,9 @@ export class NotebookController {
     if (index < 0) {
       return false;
     }
+    const previous = this.library.currentNotebookId;
+    const before = this.library.notebooks.slice();
     this.library.notebooks.splice(index, 1);
-    this.histories.delete(id);
     if (this.library.notebooks.length === 0) {
       const fresh = this.buildNotebook(this.nextNotebookName());
       this.library.notebooks.push(fresh);
@@ -273,10 +286,28 @@ export class NotebookController {
     }
     this.ensureActive();
     this.persist();
+    if (this.persistenceFailed) {
+      this.library.notebooks = before;
+      this.library.currentNotebookId = previous;
+      return false;
+    }
+    this.histories.delete(id);
+    this.store?.removeOriginal(id);
     return true;
   }
 
   // ---- Page operations ----
+
+  // The template belongs to this notebook, independently of ink history.
+  setPaper(paper: Paper): void {
+    const notebook = this.ensureActive();
+    if (notebook.paper === paper) {
+      return;
+    }
+    notebook.paper = paper;
+    notebook.updatedAt = Date.now();
+    this.persist();
+  }
 
   addPage(): boolean {
     const notebook = this.ensureActive();
@@ -310,7 +341,7 @@ export class NotebookController {
     return true;
   }
 
-  selectPage(pageId: string): boolean {
+  selectPage(pageId: string, settled: boolean = true): boolean {
     const notebook = this.ensureActive();
     let found = false;
     for (let i = 0; i < notebook.pages.length; i++) {
@@ -322,11 +353,14 @@ export class NotebookController {
     if (!found) {
       return false;
     }
-    if (notebook.currentPageId === pageId) {
-      return true;
+    if (notebook.currentPageId !== pageId) {
+      notebook.currentPageId = pageId;
+      this.readingChanged = true;
     }
-    notebook.currentPageId = pageId;
-    this.persist();
+    // A long fling can cross many pages. Only persist its final position.
+    if (settled && this.readingChanged) {
+      this.persist();
+    }
     return true;
   }
 
@@ -337,9 +371,10 @@ export class NotebookController {
       return false;
     }
     const notebook = this.ensureActive();
-    const page = this.currentPage();
+    const index = this.currentPageIndex();
+    const page = notebook.pages[index];
     this.recordHistory(notebook);
-    page.strokes.push(copyStrokeForStorage(stroke));
+    notebook.pages[index] = withStrokes(page, page.strokes.concat([copyStrokeForStorage(stroke)]));
     notebook.updatedAt = Date.now();
     this.persist();
     return true;
@@ -350,7 +385,8 @@ export class NotebookController {
       return false;
     }
     const notebook = this.ensureActive();
-    const page = this.currentPage();
+    const index = this.currentPageIndex();
+    const page = notebook.pages[index];
     const kept: InkStroke[] = [];
     let removed = 0;
     for (let i = 0; i < page.strokes.length; i++) {
@@ -364,7 +400,7 @@ export class NotebookController {
       return false;
     }
     this.recordHistory(notebook);
-    page.strokes = kept;
+    notebook.pages[index] = withStrokes(page, kept);
     notebook.updatedAt = Date.now();
     this.persist();
     return true;
@@ -372,12 +408,13 @@ export class NotebookController {
 
   clearCurrentPage(): boolean {
     const notebook = this.ensureActive();
-    const page = this.currentPage();
+    const index = this.currentPageIndex();
+    const page = notebook.pages[index];
     if (page.strokes.length === 0) {
       return false;
     }
     this.recordHistory(notebook);
-    page.strokes = [];
+    notebook.pages[index] = withStrokes(page, []);
     notebook.updatedAt = Date.now();
     this.persist();
     return true;
@@ -390,7 +427,7 @@ export class NotebookController {
     if (snap === undefined) {
       return false;
     }
-    history.redo.push(this.snapshot(notebook));
+    history.redo.push(this.snapshot(notebook, snap));
     this.restore(notebook, snap);
     this.persist();
     return true;
@@ -403,7 +440,7 @@ export class NotebookController {
     if (snap === undefined) {
       return false;
     }
-    history.undo.push(this.snapshot(notebook));
+    history.undo.push(this.snapshot(notebook, snap));
     this.restore(notebook, snap);
     this.persist();
     return true;
@@ -412,6 +449,7 @@ export class NotebookController {
   // ---- Persistence ----
 
   private persist(): void {
+    this.readingChanged = false;
     this.library.version = 1;
     if (this.store === null) {
       this.persistenceFailed = true;

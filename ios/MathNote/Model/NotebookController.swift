@@ -4,13 +4,14 @@ import Combine
 /// Single source of truth for the library, the opened notebook, undo/redo and autosave.
 ///
 /// Canvas coordination: `canvasRevision` is bumped whenever the canvas must reload from the
-/// model (open, page switch, add/delete page, undo, redo, clear). Strokes committed by the
-/// canvas are written through `commitPageStrokes(_:)` without bumping the revision, because
+/// model (open, add/delete page, undo, redo, clear). Strokes committed by the
+/// canvas are written through `commitPageStrokes(_:on:)` without bumping the revision, because
 /// the canvas already displays them — this avoids re-entrant reloads while finishing a stroke.
 final class NotebookController: ObservableObject {
     @Published private(set) var currentNotebook: Notebook?
     @Published private(set) var summaries: [NotebookSummary] = []
     @Published private(set) var canvasRevision: Int = 0
+    @Published private(set) var pageJump: Int = 0
     @Published private(set) var canUndo: Bool = false
     @Published private(set) var canRedo: Bool = false
     @Published private(set) var persistenceFailed: Bool = false
@@ -32,6 +33,7 @@ final class NotebookController: ObservableObject {
     private var notebooks: [String: Notebook] = [:]
     private var order: [String] = []
     private var histories: [String: History] = [:]
+    private var readingChanged = false
 
     init(store: NotebookStore = NotebookStore()) {
         self.store = store
@@ -70,8 +72,18 @@ final class NotebookController: ObservableObject {
         return notebook.id
     }
 
+    /// Only publish the new notebook once both its PDF and metadata are durable.
+    func addImportedNotebook(_ notebook: Notebook) throws {
+        guard notebooks[notebook.id] == nil else { throw CocoaError(.fileWriteFileExists) }
+        try store.saveNotebook(notebook)
+        notebooks[notebook.id] = notebook
+        order.insert(notebook.id, at: 0)
+        openNotebook(notebook.id)
+    }
+
     func openNotebook(_ id: String) {
         guard let notebook = notebooks[id] else { return }
+        saveReadingPosition()
         currentNotebook = notebook
         lastOpenedId = id
         canvasRevision &+= 1
@@ -82,6 +94,7 @@ final class NotebookController: ObservableObject {
 
     func closeNotebook() {
         guard currentNotebook != nil else { return }
+        saveReadingPosition()
         currentNotebook = nil
         refreshSummaries()
     }
@@ -119,6 +132,7 @@ final class NotebookController: ObservableObject {
             persistenceFailed = true
         }
         if currentNotebook?.id == id {
+            readingChanged = false
             currentNotebook = nil
             canvasRevision &+= 1
         }
@@ -140,14 +154,15 @@ final class NotebookController: ObservableObject {
 
     /// Called by the canvas when a stroke was drawn or strokes were erased. The canvas already
     /// shows the new state, so `canvasRevision` is intentionally not bumped.
-    func commitPageStrokes(_ strokes: [InkStroke]) {
-        guard let id = currentNotebook?.id,
-              let notebook = notebooks[id],
-              let index = notebook.pages.firstIndex(where: { $0.id == notebook.currentPageId }) else { return }
+    func commitPageStrokes(_ strokes: [InkStroke], on pageId: String? = nil) {
+        guard let notebook = currentNotebook,
+              let index = notebook.pages.firstIndex(where: { $0.id == (pageId ?? notebook.currentPageId) }) else { return }
         guard notebook.pages[index].strokes != strokes else { return }
+        // An adjacent sheet can be edited while the midpoint is on another
+        // page. Record the touched page in the undo snapshot as well.
+        followPage(notebook.pages[index].id, settled: false)
         applyMutation(recordHistory: true, bumpCanvas: false) { draft in
-            guard let pageIndex = draft.pages.firstIndex(where: { $0.id == draft.currentPageId }) else { return }
-            draft.pages[pageIndex].strokes = strokes
+            draft.pages[index].strokes = strokes
         }
     }
 
@@ -157,6 +172,11 @@ final class NotebookController: ObservableObject {
             guard let pageIndex = draft.pages.firstIndex(where: { $0.id == draft.currentPageId }) else { return }
             draft.pages[pageIndex].strokes = []
         }
+    }
+
+    func setPaper(_ paper: Paper) {
+        guard currentNotebook?.paper != paper else { return }
+        applyMutation(recordHistory: false, bumpCanvas: false) { $0.paper = paper }
     }
 
     func addPage() {
@@ -186,15 +206,29 @@ final class NotebookController: ObservableObject {
     }
 
     func selectPage(_ pageId: String) {
-        guard let id = currentNotebook?.id,
-              var notebook = notebooks[id],
-              notebook.currentPageId != pageId,
-              notebook.pages.contains(where: { $0.id == pageId }) else { return }
-        notebook.currentPageId = pageId
-        notebooks[id] = notebook
-        currentNotebook = notebook
-        canvasRevision &+= 1
-        persistNotebook(notebook)
+        guard currentNotebook?.pages.contains(where: { $0.id == pageId }) == true else { return }
+        followPage(pageId, settled: true)
+        pageJump &+= 1
+    }
+
+    /// Reading changes the active thumbnail without requesting a scroll or an
+    /// ink reload. A fling across multiple pages only writes once, at rest.
+    func followPage(_ pageId: String, settled: Bool) {
+        guard var notebook = currentNotebook else { return }
+        if notebook.currentPageId != pageId {
+            guard notebook.pages.contains(where: { $0.id == pageId }) else { return }
+            notebook.currentPageId = pageId
+            notebooks[notebook.id] = notebook
+            currentNotebook = notebook
+            readingChanged = true
+        }
+        if settled { saveReadingPosition() }
+    }
+
+    private func saveReadingPosition() {
+        if readingChanged, let notebook = currentNotebook {
+            persistNotebook(notebook)
+        }
     }
 
     // MARK: - Undo / redo
@@ -204,7 +238,7 @@ final class NotebookController: ObservableObject {
               var history = histories[id],
               let snapshot = history.undo.popLast(),
               var notebook = notebooks[id] else { return }
-        history.redo.append(Snapshot(pages: notebook.pages, currentPageId: notebook.currentPageId))
+        history.redo.append(inverse(of: snapshot, in: notebook))
         histories[id] = history
         restore(snapshot, into: &notebook)
         finishRestore(notebook)
@@ -215,10 +249,17 @@ final class NotebookController: ObservableObject {
               var history = histories[id],
               let snapshot = history.redo.popLast(),
               var notebook = notebooks[id] else { return }
-        history.undo.append(Snapshot(pages: notebook.pages, currentPageId: notebook.currentPageId))
+        history.undo.append(inverse(of: snapshot, in: notebook))
         histories[id] = history
         restore(snapshot, into: &notebook)
         finishRestore(notebook)
+    }
+
+    /// Redo targets the same sheet as undo even if the reader has scrolled
+    /// between actions. A page insertion/deletion has a different destination.
+    private func inverse(of snapshot: Snapshot, in notebook: Notebook) -> Snapshot {
+        let target = snapshot.pages.count == notebook.pages.count ? snapshot.currentPageId : notebook.currentPageId
+        return Snapshot(pages: notebook.pages, currentPageId: target)
     }
 
     private func restore(_ snapshot: Snapshot, into notebook: inout Notebook) {
@@ -309,6 +350,7 @@ final class NotebookController: ObservableObject {
                 createdAt: notebook.createdAt,
                 updatedAt: notebook.updatedAt,
                 previewPage: notebook.previewPage,
+                paper: notebook.paper,
                 isLastOpened: notebook.id == lastOpenedId
             )
         }
@@ -321,6 +363,7 @@ final class NotebookController: ObservableObject {
     // MARK: - Persistence
 
     private func persistNotebook(_ notebook: Notebook) {
+        if currentNotebook?.id == notebook.id { readingChanged = false }
         do {
             try store.saveNotebook(notebook)
             persistenceFailed = false

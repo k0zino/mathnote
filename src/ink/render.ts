@@ -256,13 +256,21 @@ export function strokeHit(stroke: Stroke, x: number, y: number, threshold: numbe
   return false
 }
 
+// Committed strokes are immutable and shared by undo history. Never cache
+// the live stroke: its samples are still changing as the pen moves.
+const committedBounds = new WeakMap<Stroke, Rect>()
+
 export function drawStrokesRegion(
   ctx: CanvasRenderingContext2D,
   strokes: readonly Stroke[],
   rect: Rect,
 ): void {
   for (const s of strokes) {
-    const b = strokeBounds(s)
+    let b = committedBounds.get(s)
+    if (!b) {
+      b = strokeBounds(s)
+      committedBounds.set(s, b)
+    }
     if (b.x > rect.x + rect.w || b.x + b.w < rect.x) continue
     if (b.y > rect.y + rect.h || b.y + b.h < rect.y) continue
     drawStroke(ctx, s)

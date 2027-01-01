@@ -8,6 +8,7 @@ import cn.mathnote.ink.InkPoint
 import cn.mathnote.ink.InkStroke
 import cn.mathnote.ink.PAGE_HEIGHT
 import cn.mathnote.ink.PAGE_WIDTH
+import cn.mathnote.ink.Paper
 import org.json.JSONObject
 import java.io.File
 
@@ -18,6 +19,8 @@ data class StoredWorkspace(
 
 class NotebookStore(context: Context) {
     private val file = File(context.filesDir, "notebooks.json")
+    private val legacyGrid = context.getSharedPreferences("mathnote_settings", Context.MODE_PRIVATE)
+        .getBoolean("paper_grid", false)
 
     fun load(): StoredWorkspace? = try {
         if (!file.isFile) {
@@ -69,6 +72,7 @@ class NotebookStore(context: Context) {
                         .put("id", page.id)
                         .put("width", page.width.toDouble())
                         .put("height", page.height.toDouble())
+                        .put("pdfIndex", page.pdfIndex)
                         .put("strokes", strokesJson),
                 )
             }
@@ -76,6 +80,7 @@ class NotebookStore(context: Context) {
                 JSONObject()
                     .put("id", notebook.id)
                     .put("name", notebook.name)
+                    .put("paper", notebook.paper.key)
                     .put("currentPageId", notebook.currentPageId)
                     .put("pages", pagesJson),
             )
@@ -106,7 +111,7 @@ class NotebookStore(context: Context) {
         val currentPageId = json.optString("currentPageId")
             .takeIf { pageId -> pages.any { it.id == pageId } }
             ?: pages.first().id
-        return Notebook(id, name, pages, currentPageId)
+        return Notebook(id, name, pages, currentPageId, Paper.decode(json.optString("paper"), legacyGrid))
     }
 
     private fun parsePage(json: JSONObject?): NotePage? {
@@ -120,7 +125,8 @@ class NotebookStore(context: Context) {
         for (index in 0 until strokesJson.length()) {
             parseStroke(strokesJson.optJSONObject(index))?.let(strokes::add)
         }
-        return NotePage(id, width.toFloat(), height.toFloat(), strokes)
+        return NotePage(id, width.toFloat(), height.toFloat(), strokes,
+            json.optInt("pdfIndex", -1).takeIf { it in 0..1999 })
     }
 
     private fun parseStroke(json: JSONObject?): InkStroke? {

@@ -22,7 +22,7 @@ function mockContext() {
 const server = await createServer({
   appType: 'custom',
   logLevel: 'silent',
-  server: { middlewareMode: true },
+  server: { middlewareMode: true, ws: false, watch: null },
 })
 
 try {

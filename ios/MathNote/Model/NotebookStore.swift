@@ -104,6 +104,14 @@ final class NotebookStore {
         if FileManager.default.fileExists(atPath: url.path) {
             try FileManager.default.removeItem(at: url)
         }
+        if let pdf = pdfURL(for: id), FileManager.default.fileExists(atPath: pdf.path) {
+            try FileManager.default.removeItem(at: pdf)
+        }
+    }
+
+    func pdfURL(for id: String) -> URL? {
+        guard let uuid = UUID(uuidString: id) else { return nil }
+        return notebooksURL.appendingPathComponent(uuid.uuidString).appendingPathExtension("pdf")
     }
 
     func saveIndex(_ index: WorkspaceIndex) throws {

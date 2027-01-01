@@ -22,11 +22,11 @@ struct PageBar: View {
         layout {
             VStack(alignment: .leading, spacing: 2) {
                 Text("页面")
-                    .font(.system(size: 10, weight: .semibold))
+                    .font(.adwaita(.caption2, size: 10).weight(.semibold))
                     .foregroundStyle(Theme.text3)
                     .tracking(1)
                 Text("第 \(currentIndex + 1) / \(pages.count) 页")
-                    .font(.system(size: isRegular ? 13 : 12, weight: .semibold))
+                    .font(.adwaita(isRegular ? .footnote : .caption).weight(.semibold))
                     .foregroundStyle(Theme.text)
                     .monospacedDigit()
                     .lineLimit(1)
@@ -85,6 +85,7 @@ struct PageBar: View {
                         .background(
                             RoundedRectangle(cornerRadius: 10, style: .continuous).fill(Theme.surface2)
                         )
+                        .frame(width: 44, height: 44).contentShape(Rectangle())
                 }
                 .accessibilityLabel("页面操作")
             }
@@ -117,7 +118,7 @@ struct PageBar: View {
             controller.selectPage(page.id)
         } label: {
             ZStack(alignment: .bottomTrailing) {
-                InkThumbnailView(page: page)
+                InkThumbnailView(page: page, paper: notebook.paper)
                     .frame(width: thumbWidth, height: thumbHeight)
                     .background(Color.white)
                     .clipShape(RoundedRectangle(cornerRadius: 5, style: .continuous))
@@ -128,7 +129,7 @@ struct PageBar: View {
                     )
                 if isCurrent || sidebar {
                     Text("\(index + 1)")
-                        .font(.system(size: 9, weight: .bold))
+                        .font(.adwaita(.caption2, size: 9).bold())
                         .foregroundStyle(.white)
                         .monospacedDigit()
                         .padding(.horizontal, 4)
@@ -142,6 +143,7 @@ struct PageBar: View {
                 RoundedRectangle(cornerRadius: 7, style: .continuous)
                     .fill(isCurrent ? Theme.accent.opacity(0.10) : Color.clear)
             )
+            .frame(minWidth: 44, minHeight: 44).contentShape(Rectangle())
         }
         .buttonStyle(PressableButtonStyle(scale: 0.95))
         .contextMenu {
@@ -172,6 +174,7 @@ struct PageBar: View {
                     RoundedRectangle(cornerRadius: 5, style: .continuous)
                         .strokeBorder(Theme.accent.opacity(0.5), style: StrokeStyle(lineWidth: 1, dash: [4, 3]))
                 )
+                .frame(minWidth: 44, minHeight: 44).contentShape(Rectangle())
         }
         .buttonStyle(PressableButtonStyle(scale: 0.94))
         .accessibilityLabel("新建页面")
@@ -183,10 +186,10 @@ struct PageBar: View {
             deleting = notebook.currentPage
         } label: {
             Label("删除本页", systemImage: "trash")
-                .font(.system(size: 13, weight: .semibold))
+                .font(.adwaita(.footnote).weight(.semibold))
                 .foregroundStyle(enabled ? Theme.text2 : Theme.text3.opacity(0.45))
                 .padding(.horizontal, 12)
-                .frame(height: 36)
+                .frame(height: 44)
                 .background(
                     RoundedRectangle(cornerRadius: 10, style: .continuous).fill(Theme.surface2)
                 )
@@ -201,10 +204,10 @@ struct PageBar: View {
             controller.addPage()
         } label: {
             Label("新建页面", systemImage: "plus")
-                .font(.system(size: 13, weight: .semibold))
+                .font(.adwaita(.footnote).weight(.semibold))
                 .foregroundStyle(Color.white)
                 .padding(.horizontal, 14)
-                .frame(height: 36)
+                .frame(height: 44)
                 .background(
                     RoundedRectangle(cornerRadius: 10, style: .continuous).fill(Theme.accent)
                 )

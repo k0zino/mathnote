@@ -12,7 +12,7 @@ struct RootView: View {
                     set: { if !$0 { controller.closeNotebook() } }
                 )) {
                     if let notebook = controller.currentNotebook {
-                        EditorView(notebook: notebook)
+                        EditorView(notebook: notebook).id(notebook.id)
                     }
                 }
         }

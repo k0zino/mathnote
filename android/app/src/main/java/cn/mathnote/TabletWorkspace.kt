@@ -1,7 +1,6 @@
 package cn.mathnote
 
 import androidx.compose.foundation.*
-import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
@@ -12,23 +11,26 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clipToBounds
-import androidx.compose.ui.geometry.CornerRadius
-import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.nativeCanvas
-import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.semantics.*
 import androidx.compose.ui.unit.dp
 import cn.mathnote.ink.StrokeRenderer
+import cn.mathnote.ink.Paper
+import cn.mathnote.ink.MAX_ZOOM
+import cn.mathnote.ink.drawGrid
+import cn.mathnote.data.rememberPdfThumbnail
 
 @Composable
-internal fun PagePreview(page: NotePage, modifier: Modifier) {
+internal fun PagePreview(page: NotePage, paper: Paper, modifier: Modifier, document: String = "") {
+    val pdf = rememberPdfThumbnail(document, page.pdfIndex)
     val renderer = remember { StrokeRenderer() }
-    Canvas(modifier.aspectRatio(page.width / page.height).background(Color.White).clipToBounds()) {
+    val grid = remember { android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG) }
+    Canvas(modifier.aspectRatio(page.width / page.height).background(Color(paper.sheet)).clipToBounds()) {
         val canvas = drawContext.canvas.nativeCanvas
         canvas.save()
         canvas.scale(size.width / page.width, size.height / page.height)
+        pdf?.draw(canvas, page.width, page.height) ?: paper.drawGrid(canvas, grid, size.width / page.width)
         page.strokes.forEach { renderer.drawStroke(canvas, it) }
         canvas.restore()
     }
@@ -65,10 +67,10 @@ internal fun TabletPages(
                         .semantics { selected = current }.padding(8.dp),
                     horizontalAlignment = Alignment.CenterHorizontally,
                 ) {
-                    PagePreview(page, Modifier.width(104.dp).border(1.dp,
-                        if (current) colors.primary else colors.outlineVariant))
+                    PagePreview(page, notebook.paper, Modifier.width(104.dp).border(1.dp,
+                        if (current) colors.primary else colors.outlineVariant), notebook.id)
                     Text("第 ${index + 1} 页", Modifier.padding(top = 5.dp),
-                        color = if (current) colors.primary else colors.onSurfaceVariant,
+                        color = if (current) colors.onSecondaryContainer else colors.onSurfaceVariant,
                         style = MaterialTheme.typography.labelMedium)
                 }
             }
@@ -80,29 +82,49 @@ internal fun TabletPages(
     }
 }
 
-// Keep navigation gestures off the ink surface so a resting palm cannot move the paper.
 @Composable
-internal fun PaperScrollBar(position: Float, onMove: (Float) -> Unit) {
-    val move by rememberUpdatedState(onMove)
-    val current by rememberUpdatedState(position)
-    val thumb = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = .36f)
-    Canvas(Modifier.fillMaxHeight().width(44.dp)
-        .padding(vertical = 14.dp)
-        .semantics {
-            contentDescription = "上下滚动纸张"
-            progressBarRangeInfo = ProgressBarRangeInfo(position, 0f..1f)
-            setProgress { move(it.coerceIn(0f, 1f)); true }
-        }
-        .pointerInput(Unit) {
-            var start = 0f
-            detectVerticalDragGestures(onDragStart = { start = current }) { change, delta ->
-                change.consume()
-                start = (start + delta / (size.height * .78f)).coerceIn(0f, 1f)
-                move(start)
+internal fun PaperMenu(
+    paper: Paper, zoom: Int, onZoom: (Int) -> Unit, onPaper: (Paper) -> Unit, onFit: (Boolean) -> Unit,
+) {
+    var open by remember { mutableStateOf(false) }
+    val colors = MaterialTheme.colorScheme
+    val sample = remember { NotePage("sample") }
+    Box {
+        ToolButton(R.drawable.nav_paper, "纸张与缩放", selected = open) { open = true }
+        DropdownMenu(expanded = open, onDismissRequest = { open = false },
+            containerColor = colors.surfaceContainer, shape = RoundedCornerShape(20.dp),
+            modifier = Modifier.width(284.dp)) {
+            Text("笔记纸张", Modifier.padding(horizontal = 18.dp, vertical = 10.dp),
+                style = MaterialTheme.typography.titleMedium)
+            Row(Modifier.fillMaxWidth().padding(horizontal = 10.dp)) {
+                Paper.entries.forEach { item ->
+                    val chosen = item == paper
+                    Column(Modifier.weight(1f).clickable { onPaper(item); open = false }
+                        .semantics { selected = chosen }.padding(vertical = 8.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally) {
+                        PagePreview(sample, item, Modifier.width(54.dp)
+                            .border(if (chosen) 2.dp else 1.dp, if (chosen) colors.primary else colors.outlineVariant))
+                        Text(item.label, Modifier.padding(top = 8.dp), style = MaterialTheme.typography.labelLarge,
+                            color = if (chosen) colors.primary else colors.onSurfaceVariant)
+                    }
+                }
             }
-        }) {
-        val x = size.width / 2
-        drawRoundRect(thumb, Offset(x - 2.dp.toPx(), size.height * .78f * position),
-            Size(4.dp.toPx(), size.height * .22f), CornerRadius(8.dp.toPx()))
+            HorizontalDivider(Modifier.padding(vertical = 6.dp))
+            Row(Modifier.fillMaxWidth().padding(horizontal = 18.dp),
+                horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                FilledTonalIconButton(onClick = { onZoom(-1) }, modifier = Modifier.semantics { contentDescription = "缩小纸张" }) {
+                    Text("−", style = MaterialTheme.typography.titleLarge)
+                }
+                Text("$zoom%", style = MaterialTheme.typography.titleMedium)
+                FilledTonalIconButton(onClick = { onZoom(1) }, enabled = zoom < MAX_ZOOM * 100,
+                    modifier = Modifier.semantics { contentDescription = "放大纸张" }) {
+                    Text("+", style = MaterialTheme.typography.titleLarge)
+                }
+            }
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
+                TextButton(onClick = { onFit(true); open = false }) { Text("适宽书写") }
+                TextButton(onClick = { onFit(false); open = false }) { Text("显示整页") }
+            }
+        }
     }
 }

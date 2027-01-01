@@ -12,7 +12,7 @@ if (process.platform === 'darwin') app.setName('MathNote')
 // 否则系统深色模式下 WCO 按钮的悬停底色会是白色，在白色标题栏上不可见。
 nativeTheme.themeSource = 'light'
 
-const devUrl = process.env.VITE_DEV_SERVER_URL
+const devUrl = !app.isPackaged && process.env.VITE_DEV_SERVER_URL
 const activeChats = new Map()
 const dirtyDocuments = new Map()
 const closePrompts = new Set()
@@ -46,7 +46,19 @@ function createWindow() {
       preload: path.join(__dirname, 'preload.cjs'),
       contextIsolation: true,
       nodeIntegration: false,
+      sandbox: true,
     },
+  })
+
+  // Documents and answers stay in the workspace. OAuth is opened explicitly
+  // by the main process, never via renderer links or a secondary window.
+  win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }))
+  win.webContents.on('will-navigate', event => event.preventDefault())
+  const sender = win.webContents
+  sender.once('destroyed', () => {
+    for (const chat of activeChats.values()) {
+      if (chat.sender === sender) chat.controller.abort()
+    }
   })
 
   if (devUrl) {
@@ -156,6 +168,7 @@ ipcMain.handle('dialog:open-pdf', async () => {
   if (canceled || filePaths.length === 0) return null
 
   const filePath = filePaths[0]
+  if ((await fs.stat(filePath)).size > 200 * 1024 * 1024) throw new Error('PDF 文件不能超过 200 MB')
   const data = await fs.readFile(filePath)
   return { name: path.basename(filePath), data }
 })
@@ -214,8 +227,12 @@ ipcMain.handle('dialog:confirm-discard', async (event) => {
 // ------------------------------------------------------------------ AI
 
 ipcMain.on('ai:start', (event, { id, request }) => {
+  if (activeChats.has(id)) return
   const controller = new AbortController()
-  activeChats.set(id, controller)
+  activeChats.set(id, { controller, sender: event.sender })
+
+  // Subscription credentials are always for the built-in Codex endpoint.
+  if (request.settings?.provider === 'codex') request.settings.baseUrl = codexAuth.CODEX_BASE_URL
 
   const send = (type, payload = {}) => {
     if (!event.sender.isDestroyed()) {
@@ -238,9 +255,9 @@ ipcMain.on('ai:start', (event, { id, request }) => {
     .finally(() => activeChats.delete(id))
 })
 
-ipcMain.on('ai:cancel', (_event, { id }) => {
-  activeChats.get(id)?.abort()
-  activeChats.delete(id)
+ipcMain.on('ai:cancel', (event, { id }) => {
+  const chat = activeChats.get(id)
+  if (chat?.sender === event.sender) chat.controller.abort()
 })
 
 // ------------------------------------------------------------------ Codex 登录

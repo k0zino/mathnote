@@ -26,16 +26,26 @@ fun NotebookLibrary(
     currentNotebookId: String,
     persistenceFailed: Boolean,
     onCreate: () -> Unit,
+    onImport: () -> Unit,
+    onDelete: (String) -> Unit,
     onSelect: (String) -> Unit,
 ) {
     var query by rememberSaveable { mutableStateOf("") }
     var alphabetical by rememberSaveable { mutableStateOf(false) }
+    var deleting by remember { mutableStateOf<Notebook?>(null) }
     val matches = remember(notebooks, query, alphabetical, currentNotebookId) {
         val filtered = notebooks.asReversed().filter { it.name.contains(query.trim(), ignoreCase = true) }
         if (alphabetical) filtered.sortedBy { it.name.lowercase() }
         else filtered.sortedByDescending { it.id == currentNotebookId }
     }
     val colors = MaterialTheme.colorScheme
+    deleting?.let { notebook ->
+        AlertDialog(onDismissRequest = { deleting = null }, title = { Text("删除这本笔记？") },
+            text = { Text("“${notebook.name}”的所有页面、批注和导入的本地副本将被删除。此操作无法撤销。") },
+            confirmButton = {
+                TextButton(onClick = { deleting = null; onDelete(notebook.id) }) { Text("删除", color = colors.error) }
+            }, dismissButton = { TextButton(onClick = { deleting = null }) { Text("取消") } })
+    }
     val tablet = LocalConfiguration.current.screenWidthDp >= 600
     val searchField: @Composable () -> Unit = {
         OutlinedTextField(
@@ -71,6 +81,9 @@ fun NotebookLibrary(
                         Text("MathNote", Modifier.weight(1f).padding(start = 10.dp),
                             style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
                         if (tablet) searchField()
+                        FilledTonalButton(onClick = onImport, modifier = Modifier.padding(start = 8.dp)) {
+                            Text("导入 PDF")
+                        }
                     }
                 }
                 if (!tablet) item(span = { GridItemSpan(maxLineSpan) }) { searchField() }
@@ -125,12 +138,21 @@ fun NotebookLibrary(
                             Box(Modifier.fillMaxWidth().height(if (tablet) 244.dp else 180.dp)
                                 .background(colors.surfaceContainer, RoundedCornerShape(24.dp)),
                                 contentAlignment = Alignment.Center) {
-                                PagePreview(notebook.pages.first(), Modifier.width(if (tablet) 136.dp else 100.dp)
-                                    .shadow(5.dp, RoundedCornerShape(3.dp)))
+                                PagePreview(notebook.pages.first(), notebook.paper, Modifier.width(if (tablet) 136.dp else 100.dp)
+                                    .shadow(5.dp, RoundedCornerShape(3.dp)), notebook.id)
+                                Box(Modifier.align(Alignment.TopEnd)) {
+                                    var open by remember { mutableStateOf(false) }
+                                    ToolButton(R.drawable.nav_more, "更多操作") { open = true }
+                                    DropdownMenu(open, { open = false }) {
+                                        DropdownMenuItem(text = { Text("删除笔记", color = colors.error) },
+                                            onClick = { open = false; deleting = notebook })
+                                    }
+                                }
                             }
                             Text(notebook.name, Modifier.padding(top = 12.dp), style = MaterialTheme.typography.titleMedium,
                                 maxLines = 1, overflow = TextOverflow.Ellipsis)
-                            Text("${notebook.pages.size} 页" + if (notebook.id == currentNotebookId) " · 上次编辑" else "",
+                            Text((if (notebook.pages.first().pdfIndex != null) "PDF · " else "") +
+                                "${notebook.pages.size} 页" + if (notebook.id == currentNotebookId) " · 上次编辑" else "",
                                 style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant)
                         }
                     }

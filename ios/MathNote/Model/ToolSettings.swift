@@ -35,7 +35,23 @@ final class ToolSettings: ObservableObject {
     ]
 
     @Published var tool: EditorTool {
-        didSet { if tool != oldValue { save() } }
+        didSet {
+            if tool != oldValue {
+                previousTool = oldValue
+                if tool != .eraser { lastBrush = tool }
+                save()
+            }
+        }
+    }
+    private var previousTool: EditorTool = .eraser
+    private var lastBrush: EditorTool = .pen
+
+    func toggleEraser() {
+        tool = tool == .eraser ? lastBrush : .eraser
+    }
+
+    func switchPrevious() {
+        tool = previousTool
     }
 
     @Published private(set) var styles: [InkBrush: BrushStyle] {
@@ -65,15 +81,13 @@ final class ToolSettings: ObservableObject {
         var styles: [String: BrushStyle]
         var eraserRadius: Double
         var allowFingerDrawing: Bool
+        var lastBrush: String?
     }
 
     init() {
-        // iPads default to "Apple Pencil only" for palm rejection. iPhones have no stylus and
-        // the Simulator cannot produce Pencil touches, so both start with finger drawing on.
-        var defaultFingerDrawing = UIDevice.current.userInterfaceIdiom == .phone
-        #if targetEnvironment(simulator)
-        defaultFingerDrawing = true
-        #endif
+        // On iPad a first swipe should scroll, including in Simulator.
+        // Users without a Pencil can enable finger writing in the toolbar.
+        let defaultFingerDrawing = UIDevice.current.userInterfaceIdiom == .phone
         var loadedTool: EditorTool = .pen
         var loadedStyles = Self.defaultStyles
         var loadedEraser = 20.0
@@ -99,12 +113,17 @@ final class ToolSettings: ObservableObject {
                                    Self.eraserRadiusRange.upperBound)
             }
             loadedFingerDrawing = stored.allowFingerDrawing
+            if let name = stored.lastBrush, let last = EditorTool(rawValue: name), last != .eraser {
+                lastBrush = last
+            }
         }
 
         self.tool = loadedTool
         self.styles = loadedStyles
         self.eraserRadius = loadedEraser
         self.allowFingerDrawing = loadedFingerDrawing
+        if loadedTool == .eraser { previousTool = lastBrush }
+        else { lastBrush = loadedTool }
     }
 
     // MARK: - Current brush helpers
@@ -162,7 +181,8 @@ final class ToolSettings: ObservableObject {
         let stored = Stored(tool: tool.rawValue,
                             styles: encodedStyles,
                             eraserRadius: eraserRadius,
-                            allowFingerDrawing: allowFingerDrawing)
+                            allowFingerDrawing: allowFingerDrawing,
+                            lastBrush: lastBrush.rawValue)
         if let data = try? JSONEncoder().encode(stored) {
             UserDefaults.standard.set(data, forKey: Self.storageKey)
         }

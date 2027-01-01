@@ -6,7 +6,7 @@ import { preferences } from '@kit.ArkData';
 import { fileIo as fs } from '@kit.CoreFileKit';
 import { BusinessError } from '@kit.BasicServicesKit';
 import { util } from '@kit.ArkTS';
-import { InkStroke, NotePage, Notebook, NotebookLibrary } from './Types';
+import { InkStroke, NotePage, Notebook, NotebookLibrary, Paper, PAPERS, PAGE_WIDTH } from './Types';
 
 const LIBRARY_FILE: string = 'mathnote_library.json';
 const PREFERENCES_NAME: string = 'mathnote_prefs';
@@ -45,6 +45,12 @@ function copyPage(raw: NotePage): NotePage | null {
   }
   const page = new NotePage();
   page.id = typeof raw.id === 'string' ? raw.id : '';
+  if (Number.isInteger(raw.pdfIndex) && raw.pdfIndex >= 0 && raw.pdfIndex < 2000) {
+    page.pdfIndex = raw.pdfIndex;
+    if (Number.isFinite(raw.height) && raw.height > 0) {
+      page.height = Math.min(PAGE_WIDTH * 5, Math.max(PAGE_WIDTH / 5, raw.height));
+    }
+  }
   page.strokes = [];
   for (let i = 0; i < raw.strokes.length; i++) {
     const stroke = copyStroke(raw.strokes[i]);
@@ -55,13 +61,14 @@ function copyPage(raw: NotePage): NotePage | null {
   return page;
 }
 
-function copyNotebook(raw: Notebook): Notebook | null {
+function copyNotebook(raw: Notebook, defaultPaper: Paper): Notebook | null {
   if (raw === null || raw === undefined || !Array.isArray(raw.pages)) {
     return null;
   }
   const notebook = new Notebook();
   notebook.id = typeof raw.id === 'string' ? raw.id : '';
   notebook.name = typeof raw.name === 'string' && raw.name.length > 0 ? raw.name : '未命名笔记';
+  notebook.paper = PAPERS.includes(raw.paper) ? raw.paper : defaultPaper;
   notebook.pages = [];
   for (let i = 0; i < raw.pages.length; i++) {
     const page = copyPage(raw.pages[i]);
@@ -78,7 +85,7 @@ function copyNotebook(raw: Notebook): Notebook | null {
 }
 
 // Validates and revives the JSON produced by JSON.stringify(library).
-export function reviveLibrary(text: string): NotebookLibrary | null {
+export function reviveLibrary(text: string, defaultPaper: Paper = Paper.Plain): NotebookLibrary | null {
   let raw: NotebookLibrary;
   try {
     raw = JSON.parse(text) as NotebookLibrary;
@@ -92,7 +99,7 @@ export function reviveLibrary(text: string): NotebookLibrary | null {
   library.version = typeof raw.version === 'number' ? raw.version : 1;
   library.notebooks = [];
   for (let i = 0; i < raw.notebooks.length; i++) {
-    const notebook = copyNotebook(raw.notebooks[i]);
+    const notebook = copyNotebook(raw.notebooks[i], defaultPaper);
     if (notebook !== null) {
       library.notebooks.push(notebook);
     }
@@ -120,7 +127,7 @@ export class NotebookStore {
         return null;
       }
       const text: string = fs.readTextSync(this.libraryPath);
-      return reviveLibrary(text);
+      return reviveLibrary(text, this.getBool('paperGrid', false) ? Paper.Grid : Paper.Plain);
     } catch (err) {
       const error = err as BusinessError;
       console.error(`MathNote: failed to read library: ${error.code} ${error.message}`);
@@ -129,20 +136,40 @@ export class NotebookStore {
   }
 
   saveLibrary(library: NotebookLibrary): boolean {
+    // Replace the previous library only after writing the full new revision.
+    const temporary = `${this.libraryPath}.tmp`;
     try {
       const text: string = JSON.stringify(library);
-      const file = fs.openSync(this.libraryPath,
+      const file = fs.openSync(temporary,
         fs.OpenMode.READ_WRITE | fs.OpenMode.CREATE | fs.OpenMode.TRUNC);
       try {
-        fs.writeSync(file.fd, text);
+        const bytes = new util.TextEncoder().encodeInto(text);
+        if (fs.writeSync(file.fd, bytes.buffer) !== bytes.byteLength) {
+          return false;
+        }
       } finally {
         fs.closeSync(file);
       }
+      fs.renameSync(temporary, this.libraryPath);
       return true;
     } catch (err) {
       const error = err as BusinessError;
       console.error(`MathNote: failed to write library: ${error.code} ${error.message}`);
       return false;
+    }
+  }
+
+  removeOriginal(id: string): void {
+    if (!/^[a-f0-9-]{36}$/i.test(id)) {
+      return;
+    }
+    try {
+      const path = `${this.context.filesDir}/${id}.pdf`;
+      if (fs.accessSync(path)) {
+        fs.unlinkSync(path);
+      }
+    } catch (_) {
+      // The original may already have been removed outside the app.
     }
   }
 

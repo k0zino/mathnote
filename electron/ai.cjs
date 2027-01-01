@@ -1,5 +1,5 @@
 /**
- * AI provider 适配。放在主进程：密钥不进渲染进程、不受 CORS 限制、流式好控制。
+ * AI provider 适配。主进程负责请求、订阅凭据和流式传输。
  * 支持 OpenAI 兼容协议（覆盖绝大多数云端和本地服务）、Anthropic Messages，
  * 以及 Codex（ChatGPT 订阅登录，复用 Codex CLI 的 ~/.codex/auth.json）。
  */
@@ -114,28 +114,41 @@ async function readSSE(response, onEvent) {
     return true
   }
 
-  for (;;) {
-    const { done, value } = await reader.read()
-    if (done) break
-    buffer += decoder.decode(value, { stream: true })
+  try {
+    for (;;) {
+      const { done, value } = await reader.read()
+      if (done) break
+      buffer += decoder.decode(value, { stream: true })
 
-    let separator = buffer.match(/(?:\r\n|\r|\n){2}/)
-    while (separator?.index !== undefined) {
-      const event = buffer.slice(0, separator.index)
-      buffer = buffer.slice(separator.index + separator[0].length)
-      if (!dispatch(event)) return
-      separator = buffer.match(/(?:\r\n|\r|\n){2}/)
+      // A single CRLF is one line ending, even when split across packets.
+      const boundary = /\r?\n\r?\n|\r\r/
+      let separator = boundary.exec(buffer)
+      while (separator) {
+        const event = buffer.slice(0, separator.index)
+        buffer = buffer.slice(separator.index + separator[0].length)
+        if (!dispatch(event)) return
+        separator = boundary.exec(buffer)
+      }
     }
+    buffer += decoder.decode()
+    dispatch(buffer)
+  } finally {
+    await reader.cancel().catch(() => {})
+    reader.releaseLock()
   }
-
-  buffer += decoder.decode()
-  dispatch(buffer)
 }
 
 async function checkResponse(response) {
   if (response.ok) return
-  const text = await response.text().catch(() => '')
-  throw new Error(`HTTP ${response.status} ${response.statusText}\n${text.slice(0, 800)}`)
+  // Avoid echoing HTML error pages, authorization headers or base64 crops.
+  await response.body?.cancel().catch(() => {})
+  const status = response.status
+  if (status === 401 || status === 403) throw new Error(`请检查 API Key 和模型权限（HTTP ${status}）`)
+  if (status === 429) throw new Error('请求过于频繁或额度不足，请稍后重试（HTTP 429）')
+  if ([400, 413, 422].includes(status)) {
+    throw new Error(`请检查模型名称和图片支持，或缩小选区后重试（HTTP ${status}）`)
+  }
+  throw new Error(`AI 服务返回 HTTP ${status}，请检查接口地址和模型。`)
 }
 
 // ------------------------------------------------------------------ Codex
@@ -231,6 +244,7 @@ async function streamCodex(request, { signal, onDelta }) {
   const send = (auth) =>
     fetch(url, {
       method: 'POST',
+      redirect: 'error',
       signal,
       headers: {
         'content-type': 'application/json',
@@ -302,6 +316,7 @@ async function streamChat(request, { signal, onDelta }) {
   if (settings.provider === 'anthropic') {
     const response = await fetch(`${baseUrl}/v1/messages`, {
       method: 'POST',
+      redirect: 'error',
       signal,
       headers: {
         'content-type': 'application/json',
@@ -332,6 +347,7 @@ async function streamChat(request, { signal, onDelta }) {
 
   const response = await fetch(`${baseUrl}/chat/completions`, {
     method: 'POST',
+    redirect: 'error',
     signal,
     headers: {
       'content-type': 'application/json',
@@ -347,6 +363,7 @@ async function streamChat(request, { signal, onDelta }) {
   await checkResponse(response)
 
   await readSSE(response, (event) => {
+    if (event.error) throw new Error('AI 服务中断了回答，请检查模型与请求额度后重试。')
     const delta = event.choices?.[0]?.delta?.content
     if (typeof delta === 'string') onDelta(delta)
   })
