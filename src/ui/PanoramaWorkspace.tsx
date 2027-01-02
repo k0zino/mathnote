@@ -1,6 +1,6 @@
-import { useLayoutEffect, useRef, useState, type ReactNode } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import {
-  initialView, limits, paneLayout, resetWidths, resizePanes, showPane, slide,
+  initialView, limits, nearSnapPoint, paneLayout, resetWidths, resizePanes, settleSlider, showPane, slide,
   type PaneLayout, type Panorama, type Viewpoint,
 } from '../panorama'
 
@@ -24,6 +24,7 @@ export function usePanorama() {
     closeSide: () => setState(current => showPane({ ...current, fit: false }, 'reading')),
     toggleFit: () => setState(current => ({ ...current, fit: !current.fit, progress: undefined })),
     slide: (value: number) => setState(current => slide(current, width, value)),
+    settle: () => setState(current => settleSlider(current, width)),
     resize: (start: PaneLayout, first: boolean, delta: number) => {
       if (start.width === layout.width && start.fitted === layout.fitted) {
         setState(current => resizePanes(current, start, first, delta))
@@ -37,11 +38,28 @@ export function usePanorama() {
 export type WorkspaceView = ReturnType<typeof usePanorama>
 
 export function PanoramaSlider({ view }: { view: WorkspaceView }) {
+  const settle = useRef(view.settle)
+  settle.current = view.settle
+  const dragging = useRef(false)
+  useEffect(() => {
+    const up = () => {
+      if (!dragging.current) return
+      dragging.current = false
+      settle.current()
+    }
+    window.addEventListener('pointerup', up)
+    window.addEventListener('pointercancel', up)
+    return () => {
+      window.removeEventListener('pointerup', up)
+      window.removeEventListener('pointercancel', up)
+    }
+  }, [])
   return (
-    <input type="range" className="view-slider" min={0} max={1000} step={1}
-      aria-label="左右移动视角" title="向左看笔记，向右看旁聊"
+    <input type="range" className={`view-slider${view.state.progress != null && nearSnapPoint(view.layout) ? ' snap-ready' : ''}`} min={0} max={1000} step={1}
+      aria-label="左右移动视角" title="向左看笔记，向右看旁聊。靠近栏边松手可自动对齐"
       value={Math.round(view.layout.fraction * 1000)}
       onChange={event => view.slide(event.target.valueAsNumber / 1000)}
+      onPointerDown={event => { if (event.isPrimary && event.button === 0) dragging.current = true }}
       onKeyDown={event => {
         if (event.key === 'ArrowRight' || event.key === 'ArrowLeft') {
           event.preventDefault()
@@ -110,17 +128,19 @@ export function PanoramaWorkspace({ view, children, main, side }: WorkspaceProps
   const { layout, state } = view
   const glide = state.open && !layout.fitted && state.progress == null
   return (
-    <div ref={view.viewport} className="panorama">
-      <div className={`pane-strip${glide ? ' glide' : ''}`}
-        style={{ transform: `translateX(${-layout.offset}px)` }}>
-        <div className="notes-pane" id="notes-pane" style={{ width: layout.note }}
-          inert={layout.offset >= layout.note}>{children}</div>
-        {state.open && <DividerGrip first view={view} />}
-        <div id="main-pane" className="chat-pane" style={{ width: layout.main }}
-          hidden={!state.open} inert={!paneVisible(layout, state, false)}>{main}</div>
-        {state.open && <DividerGrip first={false} view={view} />}
-        <div id="side-pane" className="chat-pane" style={{ width: layout.side }}
-          hidden={!state.open} inert={!paneVisible(layout, state, true)}>{side}</div>
+    <div ref={view.viewport} className={`panorama${state.open ? ' split' : ''}`}>
+      <div className="pane-window" style={{ inset: layout.inset }}>
+        <div className={`pane-strip${glide ? ' glide' : ''}`}
+          style={{ transform: `translateX(${-layout.offset}px)` }}>
+          <div className="notes-pane" id="notes-pane" style={{ width: layout.note }}
+            inert={layout.offset >= layout.note}>{children}</div>
+          {state.open && <DividerGrip first view={view} />}
+          <div id="main-pane" className="chat-pane" style={{ width: layout.main }}
+            hidden={!state.open} inert={!paneVisible(layout, state, false)}>{main}</div>
+          {state.open && <DividerGrip first={false} view={view} />}
+          <div id="side-pane" className="chat-pane" style={{ width: layout.side }}
+            hidden={!state.open} inert={!paneVisible(layout, state, true)}>{side}</div>
+        </div>
       </div>
     </div>
   )

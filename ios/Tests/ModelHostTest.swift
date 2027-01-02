@@ -19,10 +19,10 @@ for width: CGFloat in [392, 740, 820, 920, 1138, 1280, 1600] {
     let start = PaneLayout(width: width, state: state)
     state.resize(start, first: true, delta: width)
     let full = PaneLayout(width: width, state: state)
-    check(abs(full.note - width) < 0.001, "notes can expand to full width")
+    check(abs(full.note - full.width) < 0.001, "notes can expand to full inner width")
     check(full.main >= 279.99 && abs(full.side - start.side) < 0.001, "both chats remain readable")
     check(full.offset == 0, "dragging doesn't move the camera")
-    state.resize(full, first: true, delta: start.note - width)
+    state.resize(full, first: true, delta: start.note - full.width)
     let restored = PaneLayout(width: width, state: state)
     check(abs(restored.main - start.main) < 0.001, "pull the chat back into view")
     state.fit = true
@@ -33,8 +33,26 @@ for width: CGFloat in [392, 740, 820, 920, 1138, 1280, 1600] {
         let frame = PaneLayout(width: width, state: state)
         check(!frame.fitted && frame.range > 0, "sliding restores scrolling widths")
         check(abs(frame.offset - value * frame.range) < 0.001, "continuous viewport position")
+        check(abs(frame.width + 2 * frame.inset - width) < 0.001, "equal outer gutter and pane gap")
+    }
+
+    // Release-only edge snapping with exclusive zones.
+    var freeState = Panorama()
+    freeState.show(.notes)
+    for point in Panorama.snapPoints(alignedProbe(width: width, state: freeState)) {
+        freeState = Panorama()
+        freeState.show(.notes)
+        let probe = PaneLayout(width: width, state: freeState)
+        let nudge = min(6, probe.range * 0.01)
+        freeState.progress = max(0, point.1 - nudge) / probe.range
+        freeState.settleSlider(width: width)
+        check(freeState.progress == nil, "slider release settles near edge \(Int(point.1)) at width \(Int(width))")
+        let after = PaneLayout(width: width, state: freeState)
+        check(abs(after.offset - min(probe.range, max(0, point.1))) < 1.5, "settled offset matches snapped anchor")
     }
 }
+
+func alignedProbe(width: CGFloat, state: Panorama) -> PaneLayout { PaneLayout(width: width, state: state) }
 
 func makeStroke(tool: InkBrush, color: String, size: Double, seed: Double) -> InkStroke {
     InkStroke(tool: tool, color: color, size: size, points: [

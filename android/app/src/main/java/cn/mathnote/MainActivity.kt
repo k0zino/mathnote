@@ -18,6 +18,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.Composable
@@ -31,6 +32,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.platform.LocalContext
@@ -126,6 +128,7 @@ fun MathNoteApp(session: NotebookSession) {
     var menu by remember { mutableStateOf(false) }
     var radius by rememberSaveable { mutableFloatStateOf(20f) }
     var renameDraft by remember { mutableStateOf<String?>(null) }
+    var jumpDraft by rememberSaveable { mutableStateOf<String?>(null) }
     var confirmDelete by remember { mutableStateOf(false) }
     var confirmClear by remember { mutableStateOf(false) }
     var eraserSelected by rememberSaveable { mutableStateOf(false) }
@@ -272,6 +275,34 @@ fun MathNoteApp(session: NotebookSession) {
             },
         )
     }
+    if (jumpDraft != null) {
+        val target = jumpDraft?.trim()?.toIntOrNull()
+        val valid = target != null && target in 1..pageCount
+        AlertDialog(
+            onDismissRequest = { jumpDraft = null },
+            title = { Text("跳转到页码") },
+            text = {
+                OutlinedTextField(
+                    value = jumpDraft.orEmpty(),
+                    onValueChange = { jumpDraft = it.filter { c -> c.isDigit() }.take(4) },
+                    singleLine = true,
+                    label = { Text("页码（1–$pageCount）") },
+                    isError = jumpDraft.orEmpty().isNotEmpty() && !valid,
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                )
+            },
+            dismissButton = { TextButton(onClick = { jumpDraft = null }) { Text("取消") } },
+            confirmButton = {
+                TextButton(enabled = valid, onClick = {
+                    val page = target ?: 1
+                    controller.selectPage(currentNotebook.pages[page - 1].id)
+                    pageRequest++
+                    revision++
+                    jumpDraft = null
+                }) { Text("跳转") }
+            },
+        )
+    }
     if (confirmClear || confirmDelete) {
         val dismiss = { confirmClear = false; confirmDelete = false }
         AlertDialog(
@@ -335,8 +366,8 @@ fun MathNoteApp(session: NotebookSession) {
                 ToolTray {
                     ToolButton(R.drawable.nav_back, "返回笔记库", action = ::library)
                     if (pagesVisible) ToolButton(R.drawable.nav_pages, "页面缩略图", selected = pagesOpen, action = ::togglePages)
-                    if (panorama.open) PanoramaSlider(panorama, workspaceWidth, Modifier.width(sliderWidth)) {
-                        session.panorama = it
+                    if (panorama.open) PanoramaSlider(panorama, workspaceWidth, Modifier.width(sliderWidth)) { change ->
+                        session.panorama = change(session.panorama)
                     }
                     if (showTitle) {
                         Column(Modifier.widthIn(max = 128.dp).clickable { renameDraft = currentNotebook.name }
@@ -414,6 +445,7 @@ fun MathNoteApp(session: NotebookSession) {
                                 onClick = { done(); if (controller.undo()) revision++ })
                             if (!redoVisible) DropdownMenuItem(text = { Text("重做") }, enabled = canRedo,
                                 onClick = { done(); if (controller.redo()) revision++ })
+                            DropdownMenuItem(text = { Text("跳转到页码") }, onClick = { done(); jumpDraft = "${currentPageIndex + 1}" })
                             DropdownMenuItem(text = { Text("重命名笔记") }, onClick = { done(); renameDraft = currentNotebook.name })
                             DropdownMenuItem(text = { Text("新建页面") }, onClick = { done(); controller.addPage(); revision++ })
                             DropdownMenuItem(text = { Text("仅手写笔") }, trailingIcon = { Switch(stylusOnly, null) },

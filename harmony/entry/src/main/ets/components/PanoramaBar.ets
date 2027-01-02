@@ -21,6 +21,9 @@ export struct PanoramaBar {
           this.getUIContext().getFocusController().clearFocus();
         }
         this.panorama.pan(value / STEPS);
+        if (mode === SliderChangeMode.End || mode === SliderChangeMode.Click) {
+          this.panorama.settleSlider();
+        }
       })
   }
 }

@@ -247,6 +247,10 @@ textarea {
   border-color: var(--accent);
   box-shadow: 0 0 0 4px var(--accent-soft);
 }
+.view-slider.snap-ready::-webkit-slider-thumb {
+  border-color: var(--accent);
+  background: radial-gradient(circle, var(--accent) 0 2.6px, var(--surface) 2.8px);
+}
 .view-slider:focus-visible { outline: none; }
 
 .brand {
@@ -551,9 +555,12 @@ textarea {
 .panorama {
   flex: 1;
   min-width: 0;
+  position: relative;
   overflow: clip;
   background: var(--desk);
 }
+.panorama.split { background: color-mix(in srgb, var(--text-2) 6%, var(--desk)); }
+.pane-window { position: absolute; overflow: clip; }
 .pane-strip {
   display: flex;
   height: 100%;
@@ -563,6 +570,11 @@ textarea {
 .pane-strip > * { flex: none; }
 .notes-pane { display: flex; overflow: clip; }
 .chat-pane { overflow: clip; background: var(--surface); }
+.split :is(.notes-pane, .chat-pane) {
+  border: 1px solid color-mix(in srgb, var(--text-2) 26%, var(--desk));
+  border-radius: 16px;
+}
+.split .workspace { background: var(--surface-2); }
 .pane-grip {
   display: grid;
   place-items: center;
@@ -581,8 +593,9 @@ textarea {
 .pane-grip:is(:hover,:active,:focus-visible)::before { background: var(--accent); }
 .pane-grip:focus-visible { outline: 2px solid var(--accent-line); outline-offset: -2px; }
 .panorama:has(.pane-grip:active) { user-select: none; cursor: col-resize; }
+.pane-grip::after { content: ''; position: absolute; inset: 0 -4px; }
 @media (any-pointer: coarse) {
-  .pane-grip::after { content: ''; position: absolute; width: 34px; height: 92px; }
+  .pane-grip::after { width: 34px; height: 92px; left: -11px; right: auto; }
 }
 @media (prefers-reduced-motion: reduce) {
   .pane-strip.glide, .nib-art { transition: none !important; }
@@ -607,6 +620,11 @@ textarea {
   user-select: none;
   position: relative;
   background: transparent;
+}
+
+/* Keep horizontal panning available without a track below the paper. */
+.pages-scroll::-webkit-scrollbar:horizontal {
+  display: none;
 }
 
 .pages-scroll.infinite-scroll {
@@ -1206,6 +1224,50 @@ textarea {
   border: 1px solid var(--border);
   border-radius: 999px;
 }
+
+.page-nav .page-jump-label {
+  min-width: 58px;
+  text-align: center;
+  font-size: 11.5px;
+  font-variant-numeric: tabular-nums;
+  border-radius: 999px;
+  color: var(--text);
+}
+.page-nav .page-jump-label:hover { background: var(--hover); }
+.page-jump {
+  position: absolute;
+  left: 12px;
+  bottom: 48px;
+  z-index: 28;
+  width: 252px;
+  padding: 14px;
+  background: var(--surface);
+  border: 1px solid var(--border-strong);
+  border-radius: 14px;
+  box-shadow: var(--shadow-lg);
+}
+.page-jump-head { display: flex; justify-content: space-between; align-items: center; font-weight: 600; margin-bottom: 10px; }
+.page-jump-head button { width: 24px; height: 24px; border-radius: 6px; color: var(--text-2); font-size: 17px; }
+.page-jump-head button:hover { background: var(--hover); }
+.page-jump-row { display: flex; align-items: center; gap: 10px; color: var(--text-2); font-size: 12px; }
+.page-jump-row input {
+  width: 88px;
+  height: 34px;
+  padding: 0 10px;
+  border: 1px solid var(--border-strong);
+  border-radius: 8px;
+  background: var(--surface);
+  color: var(--text);
+  font-size: 14px;
+  font-variant-numeric: tabular-nums;
+}
+.page-jump-row input:focus { outline: 2px solid var(--accent-line); border-color: var(--accent); }
+.page-jump-error { margin: 8px 0 0; color: var(--danger); font-size: 12px; }
+.page-jump-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 12px; }
+.page-jump-actions button { height: 30px; padding: 0 13px; border-radius: 8px; color: var(--text-2); }
+.page-jump-actions button:hover { background: var(--hover); }
+.page-jump-actions button.primary { background: var(--accent); color: #fff; }
+.page-jump-actions button.primary:hover { background: var(--accent-hover); }
 
 .page-nav span {
   min-width: 48px;

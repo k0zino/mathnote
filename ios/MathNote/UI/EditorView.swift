@@ -12,6 +12,8 @@ struct EditorView: View {
     @State private var showSettings = false
     @State private var showClearConfirm = false
     @State private var showRename = false
+    @State private var showJump = false
+    @State private var jumpText = ""
     @State private var renameDraft = ""
     @State private var isDrawing = false
     @State private var focused = false
@@ -116,6 +118,19 @@ struct EditorView: View {
             }
         } message: {
             Text("输入新的笔记名称")
+        }
+        .alert("跳转到页码", isPresented: $showJump) {
+            TextField("1 – \(notebook.pages.count)", text: $jumpText)
+                .keyboardType(.numberPad)
+            Button("取消", role: .cancel) {}
+            Button("跳转") {
+                let trimmed = jumpText.trimmingCharacters(in: .whitespacesAndNewlines)
+                if let n = Int(trimmed), n >= 1, n <= notebook.pages.count {
+                    controller.selectPage(notebook.pages[n - 1].id)
+                }
+            }
+        } message: {
+            Text("输入 1 到 \(notebook.pages.count) 之间的页码")
         }
     }
 
@@ -265,6 +280,7 @@ struct EditorView: View {
                         Button("重做", systemImage: "arrow.uturn.forward") { controller.redo() }
                             .disabled(!controller.canRedo)
                     }
+                    Button("跳转到页码", systemImage: "arrow.right.to.line") { jumpText = "\(notebook.currentPageIndex + 1)"; showJump = true }
                     Button("重命名笔记", systemImage: "pencil") { renameDraft = notebook.name; showRename = true }
                     Button("新建页面", systemImage: "doc.badge.plus") { controller.addPage() }
                 }

@@ -120,6 +120,9 @@ export default function App() {
     }
   }
   const [settingsOpen, setSettingsOpen] = useState(false)
+  const [jumpOpen, setJumpOpen] = useState(false)
+  const [jumpDraft, setJumpDraft] = useState('')
+  const [jumpInvalid, setJumpInvalid] = useState(false)
   const [debug, setDebug] = useState(false)
   const [maximized, setMaximized] = useState(false)
 
@@ -624,7 +627,15 @@ export default function App() {
         return
       }
       if (!event.ctrlKey && !event.metaKey) {
-        if (event.deltaX || event.shiftKey) userZoomedRef.current = true
+        // Some platforms already translate Shift+wheel into a horizontal delta.
+        if (event.shiftKey && !event.deltaX && event.deltaY) {
+          event.preventDefault()
+          const unit = event.deltaMode === WheelEvent.DOM_DELTA_PAGE ? scroll.clientWidth
+            : event.deltaMode === WheelEvent.DOM_DELTA_LINE ? 16 : 1
+          moveView({ x: event.deltaY * unit, y: 0 }, { x: 0, y: 0 }, zoomRef.current)
+          return
+        }
+        if (event.deltaX) userZoomedRef.current = true
         if (engine.isInfinite()) {
           event.preventDefault()
           engine.panBy(event.deltaX, event.deltaY)
@@ -981,6 +992,31 @@ export default function App() {
 
   // ------------------------------------------------------------------ 翻页
 
+  function openJump() {
+    if (pagesRef.current[pageIndexRef.current]?.infinite) return
+    setJumpDraft(String(pageIndexRef.current + 1))
+    setJumpInvalid(false)
+    setJumpOpen(true)
+  }
+
+  function submitJump() {
+    const text = jumpDraft.trim()
+    const total = pagesRef.current.length
+    if (!/^\d+$/.test(text) || Number(text) < 1 || Number(text) > total) {
+      setJumpInvalid(true)
+      return
+    }
+    goToPage(Number(text) - 1, true)
+    setJumpOpen(false)
+  }
+
+  useEffect(() => {
+    if (!jumpOpen) return
+    const input = document.getElementById('page-jump-input') as HTMLInputElement | null
+    input?.focus()
+    input?.select()
+  }, [jumpOpen])
+
   function goToPage(index: number, scrollTo = false) {
     if (index < 0 || index >= pagesRef.current.length) return
 
@@ -1066,6 +1102,11 @@ export default function App() {
         if (key === 'o') {
           event.preventDefault()
           void openDocument()
+          return
+        }
+        if (key === 'g') {
+          event.preventDefault()
+          openJump()
           return
         }
         if (key === 'n') {
@@ -1182,6 +1223,7 @@ export default function App() {
           if (window.confirm('清空本页的全部笔迹？可用撤销恢复。')) engineRef.current?.clear()
         }}
         onOpenSettings={view === 'editor' ? study.openSettings : () => setSettingsOpen(true)}
+        onJumpPage={openJump}
         onOpenAppearance={() => setThemeOpen(true)}
         debug={debug}
         onToggleDebug={() => setDebug((v) => !v)}
@@ -1253,6 +1295,46 @@ export default function App() {
           )}
 
           <div className="pull-hint" hidden />
+          {jumpOpen && !currentPage.infinite && view === 'editor' && (
+            <form
+              className="page-jump"
+              onSubmit={event => {
+                event.preventDefault()
+                submitJump()
+              }}
+              onKeyDown={event => {
+                if (event.key === 'Escape') {
+                  event.preventDefault()
+                  event.stopPropagation()
+                  setJumpOpen(false)
+                }
+              }}
+            >
+              <div className="page-jump-head">
+                <span>跳转到页码</span>
+                <button type="button" onClick={() => setJumpOpen(false)} title="关闭跳转">×</button>
+              </div>
+              <div className="page-jump-row">
+                <input
+                  id="page-jump-input"
+                  type="text"
+                  inputMode="numeric"
+                  aria-label="目标页码"
+                  value={jumpDraft}
+                  onChange={event => {
+                    setJumpDraft(event.target.value)
+                    setJumpInvalid(false)
+                  }}
+                />
+                <span>共 {pageCount} 页</span>
+              </div>
+              {jumpInvalid && <p className="page-jump-error">请输入 1 到 {pageCount} 之间的整数页码</p>}
+              <div className="page-jump-actions">
+                <button type="button" onClick={() => setJumpOpen(false)}>取消</button>
+                <button type="submit" className="primary">跳转</button>
+              </div>
+            </form>
+          )}
           <div className="statusbar">
             {!currentPage.infinite && (
               <div className="page-nav">
@@ -1263,9 +1345,9 @@ export default function App() {
                 >
                   <ChevronLeft size={14} />
                 </button>
-                <span>
+                <button className="page-jump-label" type="button" title="跳转到指定页" onClick={openJump}>
                   {pageIndex + 1} / {pageCount}
-                </span>
+                </button>
                 <button
                   disabled={pageIndex >= pageCount - 1}
                   title="下一页"

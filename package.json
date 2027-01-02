@@ -21,7 +21,8 @@
     "package:pacman": "bash scripts/package-pacman.sh",
     "package:win": "npm run build && electron-builder --win portable --x64",
     "package:mac": "npm run build && electron-builder --mac",
-    "start": "electron ."
+    "start": "electron .",
+    "render:icons": "node scripts/render-icons.cjs"
   },
   "dependencies": {
     "fflate": "^0.8.3",
@@ -58,7 +59,7 @@
     ],
     "afterPack": "scripts/after-pack.cjs",
     "mac": {
-      "icon": "packaging/icon.png",
+      "icon": "packaging/icon.icns",
       "category": "public.app-category.education",
       "target": [
         {

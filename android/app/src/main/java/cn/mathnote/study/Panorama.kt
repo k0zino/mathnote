@@ -1,11 +1,12 @@
 package cn.mathnote.study
 
+import kotlin.math.abs
 import kotlin.math.max
 import kotlin.math.min
 
 /** Reading aligns the first two panes. Main centres the conversation so that
  * both neighbours are reachable. Widths are independent of the viewing angle. */
-internal enum class Viewpoint { Notes, Reading, Main, Side }
+internal enum class Viewpoint { Notes, Reading, Main, MainStart, Side }
 
 internal data class Dividers(val first: Float = 0f, val second: Float = 0f, val extension: Float = 0f)
 
@@ -37,6 +38,43 @@ internal data class Panorama(
         })
     }
 
+    /** Candidate edge alignments, deduplicated so snap zones never overlap. */
+    fun snapPoints(frame: PaneLayout): List<Pair<Viewpoint, Float>> {
+        if (frame.range <= 0f) return emptyList()
+        val threshold = (frame.range * .07f).coerceIn(24f, 48f)
+        val candidates = listOf(
+            Viewpoint.Notes to 0f, Viewpoint.Side to frame.range,
+            Viewpoint.Reading to (frame.mainX + frame.main - frame.width).coerceIn(0f, frame.range),
+            Viewpoint.MainStart to frame.mainX.coerceIn(0f, frame.range),
+        )
+        val points = mutableListOf<Pair<Viewpoint, Float>>()
+        for (candidate in candidates) {
+            if (points.none { abs(it.second - candidate.second) < threshold * 2.4f }) points.add(candidate)
+        }
+        return points
+    }
+
+    fun nearSnapPoint(frame: PaneLayout): Boolean {
+        if (frame.range <= 0f) return false
+        val threshold = (frame.range * .07f).coerceIn(24f, 48f)
+        return snapPoints(frame).any { abs(it.second - frame.offset) < threshold }
+    }
+
+    /** Release only. Remember a matched edge across window resizes. */
+    fun settleSlider(viewport: Float): Panorama {
+        if (!open || progress == null) return this
+        val frame = PaneLayout(viewport, this)
+        if (frame.range <= 0f) return this
+        val threshold = (frame.range * .07f).coerceIn(24f, 48f)
+        var best: Pair<Viewpoint, Float>? = null
+        var distance = threshold
+        for (candidate in snapPoints(frame)) {
+            val delta = abs(frame.offset - candidate.second)
+            if (delta < distance) { distance = delta; best = candidate }
+        }
+        return best?.let { show(it.first) } ?: this
+    }
+
     fun resize(layout: PaneLayout, first: Boolean, delta: Float): Panorama {
         // At the chat's minimum, push it right so the note can occupy the whole
         // viewport. Pull it back before growing the answer again on the way in.
@@ -56,11 +94,13 @@ internal data class Panorama(
 
 /** All dimensions in dp. Store divider displacements relative to the screen so
  * rotation and multi-window changes cannot strand a pane beyond the strip. */
-internal class PaneLayout(val width: Float, state: Panorama) {
+internal class PaneLayout(viewport: Float, state: Panorama) {
     val gap = 12f
-    val canFit = width >= 920f
+    val inset = if (state.open) gap else 0f
+    val width = max(1f, viewport - 2 * inset)
+    val canFit = viewport >= 920f
     val fitted = state.fit && canFit
-    private val paired = width >= 740f
+    private val paired = viewport >= 740f
     val minChat = min(280f, width)
     private val minNote = min(300f, width)
     val baseChat = when {
@@ -87,15 +127,16 @@ internal class PaneLayout(val width: Float, state: Panorama) {
     val total = if (fitted || !state.open) width else available + gap * 2
     val range = max(0f, total - width)
     val mainCenter = (mainX + (main - width) / 2).coerceIn(0f, range)
-    val offset = if (!state.open) 0f else state.progress?.times(range) ?: when (state.focus) {
+    val offset = if (range == 0f) 0f else state.progress?.times(range) ?: when (state.focus) {
         Viewpoint.Notes -> 0f
         Viewpoint.Reading -> max(0f, mainX + main - width)
         Viewpoint.Main -> mainCenter
+        Viewpoint.MainStart -> min(range, mainX)
         Viewpoint.Side -> range
     }
     val fraction = if (range > 0f) offset / range else when (state.focus) {
         Viewpoint.Side -> 1f
-        Viewpoint.Main -> .5f
+        Viewpoint.Main, Viewpoint.MainStart -> .5f
         else -> 0f
     }
 

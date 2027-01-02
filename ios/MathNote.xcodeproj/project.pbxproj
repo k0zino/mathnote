@@ -37,6 +37,7 @@
 		E24F85BE8108F99CAFCB2F6D /* ThumbnailView.swift in Sources */ = {isa = PBXBuildFile; fileRef = EFB69B6BD3533EF56BF8A6A7 /* ThumbnailView.swift */; };
 		EAB1B496BEEB8D9B22A9CD88 /* RootView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 806333494562D602C2587640 /* RootView.swift */; };
 		EC05FDBBBDD2AE1D7017040D /* SharedComponents.swift in Sources */ = {isa = PBXBuildFile; fileRef = A70EC6B17E00C1812A938A34 /* SharedComponents.swift */; };
+		F2B9FE758AD2D42668E921D6 /* AppIcon.icon in Resources */ = {isa = PBXBuildFile; fileRef = F4ACDB364BB5ECE0BAAD5A8E /* AppIcon.icon */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXFileReference section */
@@ -72,6 +73,7 @@
 		F041446CFACD137F2E0A9000 /* ink_core.cpp */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.cpp.cpp; path = ink_core.cpp; sourceTree = "<group>"; };
 		F0791006E9BCE76589BCBE63 /* InkColor.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = InkColor.swift; sourceTree = "<group>"; };
 		F13FEF0F8C8B35773B5D89CB /* ColorHex.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ColorHex.swift; sourceTree = "<group>"; };
+		F4ACDB364BB5ECE0BAAD5A8E /* AppIcon.icon */ = {isa = PBXFileReference; lastKnownFileType = wrapper.icon; path = AppIcon.icon; sourceTree = "<group>"; };
 		FF3BB88C3A540ABA317FD36E /* LibraryView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LibraryView.swift; sourceTree = "<group>"; };
 		FFC9D77D5CED3BED292FD90C /* ink_core.hpp */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.cpp.h; path = ink_core.hpp; sourceTree = "<group>"; };
 /* End PBXFileReference section */
@@ -98,6 +100,7 @@
 		166CF70063F5414CDEC98288 /* MathNote */ = {
 			isa = PBXGroup;
 			children = (
+				F4ACDB364BB5ECE0BAAD5A8E /* AppIcon.icon */,
 				969206EB05114231446D7A24 /* Assets.xcassets */,
 				01A16F9030481FE3DC746971 /* App */,
 				D1089EB271B09642487CE130 /* Fonts */,
@@ -260,6 +263,7 @@
 			files = (
 				C701943637122B626032C023 /* Adwaita-OFL.txt in Resources */,
 				731EAEF188F21D280DDAFD32 /* AdwaitaSans-Regular.ttf in Resources */,
+				F2B9FE758AD2D42668E921D6 /* AppIcon.icon in Resources */,
 				331C279144F02FFD096CB476 /* Assets.xcassets in Resources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;

@@ -1,4 +1,4 @@
-export type Viewpoint = 'notes' | 'reading' | 'main' | 'side'
+export type Viewpoint = 'notes' | 'reading' | 'main' | 'mainStart' | 'side'
 export type ChatPane = 'main' | 'side'
 type Shifts = { first: number; second: number; extension: number }
 
@@ -26,17 +26,21 @@ export function showPane(state: Panorama, focus: Viewpoint): Panorama {
 
 /** Three-column mode shares a fixed width. In scrolling mode, the notebook
  * may grow to the full viewport, pushing the AI panes along the strip. */
-export function paneLayout(width: number, state: Panorama) {
-  width = Math.max(1, width)
-  const fitted = state.fit && width >= 920
+export function paneLayout(viewport: number, state: Panorama) {
+  // Measure every pane, grip and alignment inside the same outer gutter.
+  const inset = state.open ? gap : 0
+  const width = Math.max(1, viewport - 2 * inset)
+  const canFit = viewport >= 920
+  const fitted = state.fit && canFit
+  const paired = viewport >= 740
   const minChat = Math.min(width, 280)
   const minNote = Math.min(width, 300)
   const baseChat = fitted
     ? Math.max(284, (width - gap * 2) * 0.285)
-    : width >= 740 ? clamp((width - gap) * 0.36, 320, 540)
+    : paired ? clamp((width - gap) * 0.36, 320, 540)
       : clamp(Math.max(340, width * 0.6), minChat, width - 24)
   const baseNote = fitted ? width - 2 * (baseChat + gap)
-    : width >= 740 ? width - baseChat - gap : Math.max(minNote, width * 0.92)
+    : paired ? width - baseChat - gap : Math.max(minNote, width * 0.92)
   const shifts = fitted ? state.fitted : state.wide
   const base = baseNote + 2 * baseChat
   const span = fitted ? base : Math.min(width * 3, base + shifts.extension * width)
@@ -50,11 +54,12 @@ export function paneLayout(width: number, state: Panorama) {
   const sideX = mainX + main + gap
   const range = fitted || !state.open ? 0 : Math.max(0, span + gap * 2 - width)
   const mainCenter = clamp(mainX + (main - width) / 2, 0, range)
-  const aligned = { notes: 0, reading: mainX + main - width, main: mainCenter, side: range }
+  const aligned = { notes: 0, reading: mainX + main - width, main: mainCenter, mainStart: mainX, side: range }
   const offset = clamp(state.progress == null ? aligned[state.focus] : state.progress * range, 0, range)
-  const fraction = range ? offset / range : state.focus === 'side' ? 1 : state.focus === 'main' ? 0.5 : 0
-  return { width, gap, fitted, baseChat, baseNote, minNote, minChat, note, main, side, mainX, sideX,
-    range, mainCenter, offset, fraction, extension }
+  const fraction = range ? offset / range : state.focus === 'side' ? 1
+    : state.focus === 'main' || state.focus === 'mainStart' ? 0.5 : 0
+  return { width, inset, gap, canFit, fitted, baseChat, baseNote, minNote, minChat, note, main, side, mainX, sideX,
+    range, mainCenter, aligned, offset, fraction, extension }
 }
 
 export type PaneLayout = ReturnType<typeof paneLayout>
@@ -66,6 +71,45 @@ export function slide(state: Panorama, width: number, value: number): Panorama {
   const x = progress * range
   const focus = x < mainCenter / 2 ? 'notes' : x > (mainCenter + range) / 2 ? 'side' : 'main'
   return { ...moving, progress, focus }
+}
+
+/** Candidate edge alignments, deduplicated so snap zones never overlap. */
+export function snapPoints(frame: PaneLayout): { focus: Viewpoint; x: number }[] {
+  if (frame.range <= 0) return []
+  const threshold = clamp(frame.range * 0.07, 24, 48)
+  const candidates: [Viewpoint, number][] = [
+    ['notes', 0], ['side', frame.range],
+    ['reading', clamp(frame.aligned.reading, 0, frame.range)],
+    ['mainStart', clamp(frame.mainX, 0, frame.range)],
+  ]
+  const points: { focus: Viewpoint; x: number }[] = []
+  for (const [focus, x] of candidates) {
+    if (points.some(p => Math.abs(p.x - x) < threshold * 2.4)) continue
+    points.push({ focus, x })
+  }
+  return points
+}
+
+/** True when releasing right now would snap to an edge (for slider feedback). */
+export function nearSnapPoint(frame: PaneLayout): boolean {
+  if (frame.range <= 0) return false
+  const threshold = clamp(frame.range * 0.07, 24, 48)
+  return snapPoints(frame).some(point => Math.abs(point.x - frame.offset) < threshold)
+}
+
+/** Only on release. Retain the edge itself across window resizes, and the
+ * exact free position when neither edge of any pane is close enough. */
+export function settleSlider(state: Panorama, viewport: number): Panorama {
+  if (state.progress == null || !state.open) return state
+  const frame = paneLayout(viewport, state)
+  const threshold = clamp(frame.range * 0.07, 24, 48)
+  let distance = threshold
+  let target: Viewpoint | undefined
+  for (const { focus, x } of snapPoints(frame)) {
+    const delta = Math.abs(frame.offset - x)
+    if (delta < distance) { distance = delta; target = focus }
+  }
+  return target ? showPane(state, target) : state
 }
 
 export function limits(frame: PaneLayout, first: boolean) {

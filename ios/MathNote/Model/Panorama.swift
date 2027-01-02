@@ -1,7 +1,7 @@
 import Foundation
 
 /// Reading aligns the page and its answer. Main centres the chat between its neighbours.
-enum Viewpoint { case notes, reading, main, side }
+enum Viewpoint { case notes, reading, main, mainStart, side }
 
 struct Dividers {
     var first: CGFloat = 0
@@ -38,6 +38,43 @@ struct Panorama {
         pan(frame, to: fraction * frame.range)
     }
 
+    static func snapPoints(_ frame: PaneLayout) -> [(Viewpoint, CGFloat)] {
+        guard frame.range > 0 else { return [] }
+        let threshold = min(48, max(24, frame.range * 0.07))
+        let candidates: [(Viewpoint, CGFloat)] = [
+            (.notes, 0), (.side, frame.range),
+            (.reading, min(frame.range, max(0, frame.mainX + frame.main - frame.width))),
+            (.mainStart, min(frame.range, max(0, frame.mainX))),
+        ]
+        var points: [(Viewpoint, CGFloat)] = []
+        for (focus, x) in candidates {
+            if points.contains(where: { abs($0.1 - x) < threshold * 2.4 }) { continue }
+            points.append((focus, x))
+        }
+        return points
+    }
+
+    static func nearSnapPoint(_ frame: PaneLayout) -> Bool {
+        guard frame.range > 0 else { return false }
+        let threshold = min(48, max(24, frame.range * 0.07))
+        return snapPoints(frame).contains { abs($0.1 - frame.offset) < threshold }
+    }
+
+    /// Track freely until release. Save an aligned edge across window resizes.
+    mutating func settleSlider(width: CGFloat) {
+        guard open, progress != nil else { return }
+        let frame = PaneLayout(width: width, state: self)
+        guard frame.range > 0 else { return }
+        let threshold = min(48, max(24, frame.range * 0.07))
+        var distance = threshold
+        var target: Viewpoint?
+        for (edge, x) in Self.snapPoints(frame) {
+            let delta = abs(frame.offset - x)
+            if delta < distance { distance = delta; target = edge }
+        }
+        if let target { show(target) }
+    }
+
     /// Once the answer reaches its minimum width, extend the strip instead
     /// of restricting the notebook. Keep the current camera offset in points.
     mutating func resize(_ frame: PaneLayout, first: Bool, delta: CGFloat) {
@@ -60,6 +97,8 @@ struct Panorama {
 struct PaneLayout {
     let width: CGFloat
     let gap: CGFloat = 12
+    let inset: CGFloat
+    let canFit: Bool
     let fitted: Bool
     let baseNote: CGFloat
     let baseChat: CGFloat
@@ -73,19 +112,20 @@ struct PaneLayout {
     let total: CGFloat
     let range: CGFloat
     let mainCenter: CGFloat
-    var canFit: Bool { width >= 920 }
     var mainX: CGFloat { note + gap }
     var sideX: CGFloat { mainX + main + gap }
 
     init(width viewport: CGFloat, state: Panorama) {
-        width = max(1, viewport)
+        inset = state.open ? gap : 0
+        width = max(1, viewport - 2 * inset)
         minChat = min(280, width)
         minNote = min(300, width)
-        fitted = state.fit && width >= 920
+        canFit = viewport >= 920
+        fitted = state.fit && canFit
         if fitted {
             baseChat = max(284, (width - gap * 2) * 0.285)
             baseNote = width - gap * 2 - 2 * baseChat
-        } else if width >= 740 {
+        } else if viewport >= 740 {
             baseChat = min(540, max(320, (width - gap) * 0.36))
             baseNote = width - gap - baseChat
         } else {
@@ -104,7 +144,7 @@ struct PaneLayout {
         total = fitted || !state.open ? width : available + 2 * gap
         range = max(0, total - width)
         mainCenter = min(range, max(0, note + gap + (main - width) / 2))
-        if !state.open {
+        if range == 0 {
             offset = 0
         } else if let progress = state.progress {
             offset = progress * range
@@ -113,6 +153,7 @@ struct PaneLayout {
             case .notes: offset = 0
             case .reading: offset = max(0, note + gap + main - width)
             case .main: offset = mainCenter
+            case .mainStart: offset = min(range, note + gap)
             case .side: offset = range
             }
         }

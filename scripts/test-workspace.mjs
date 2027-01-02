@@ -25,32 +25,37 @@ const server = await createServer({
 const near = (a, b) => assert.ok(Math.abs(a - b) < 1e-6, `${a} ≠ ${b}`)
 
 try {
-  const { initialView, showPane, paneLayout, resizePanes, slide, resetWidths, limits } =
+  const { initialView, showPane, paneLayout, resizePanes, slide, settleSlider, snapPoints, nearSnapPoint, resetWidths, limits } =
     await server.ssrLoadModule('/src/panorama.ts')
   const initial = showPane(initialView, 'notes')
   for (const width of [280, 392, 565, 740, 820, 919, 920, 1000, 1138, 1430, 2000]) {
     const start = paneLayout(width, initial)
+    near(start.inset, 12)
+    near(start.width + 2 * start.inset, width)
+    near(start.mainX, start.note + start.gap)
+    near(start.sideX, start.mainX + start.main + start.gap)
     const wide = resizePanes(initial, start, true, width)
     const page = paneLayout(width, wide)
-    near(page.note, width)
+    near(page.note, page.width)
     near(page.side, start.side)
     near(page.offset, 0)
     assert.ok(page.main >= page.minChat - 1e-6)
-    const reset = paneLayout(width, resizePanes(wide, page, true, start.note - width))
+    const reset = paneLayout(width, resizePanes(wide, page, true, start.note - page.width))
     near(reset.note, start.note)
     near(reset.main, start.main)
     near(reset.extension, 0)
 
     const right = paneLayout(width, showPane(wide, 'side'))
-    near(right.sideX + right.side - right.offset, width)
+    near(right.inset + right.sideX + right.side - right.offset, width - right.inset)
     const reading = paneLayout(width, showPane(wide, 'reading'))
-    near(reading.mainX + reading.main - reading.offset, width)
+    near(reading.mainX + reading.main - reading.offset, reading.width)
     const fit = { ...wide, fit: true }
     const all = paneLayout(width, fit)
     assert.equal(all.fitted, width >= 920)
+    assert.equal(all.canFit, width >= 920)
     if (all.fitted) {
       near(all.range, 0)
-      near(all.sideX + all.side, width)
+      near(all.sideX + all.side, all.width)
       const changed = resizePanes(fit, all, false, -42)
       near(paneLayout(width, changed).note, all.note)
       near(paneLayout(width, slide(changed, width, 0)).note, page.note)
@@ -67,19 +72,55 @@ try {
         for (const delta of [min, -10, 0, 10, max]) {
           const next = paneLayout(width, resizePanes(moved, frame, first, delta))
           near(next.offset, Math.min(next.range, frame.offset))
-          near(next.sideX + next.side, width + next.range)
+          near(next.sideX + next.side, next.width + next.range)
           if (first) near(next.side, frame.side)
           else near(next.note, frame.note)
           for (const w of [next.note, next.main, next.side]) {
-            assert.ok(w >= next.minChat - 1e-6 && w <= width + 1e-6)
+            assert.ok(w >= next.minChat - 1e-6 && w <= next.width + 1e-6)
           }
         }
       }
     }
+
+    // Release-only snapping: deduplicated snap points are exclusive and survive resize.
+    const base = paneLayout(width, { ...wide, progress: undefined })
+    const threshold = Math.min(48, Math.max(24, base.range * 0.07))
+    const points = snapPoints(base)
+    for (let i = 0; i < points.length; i++) {
+      for (let j = i + 1; j < points.length; j++) assert.ok(Math.abs(points[i].x - points[j].x) >= threshold * 2.4 - 1e-6)
+    }
+    for (const { focus: edge, x: target } of points) {
+      const nudge = Math.min(8, base.range * 0.01)
+      for (const dir of [-1, 1]) {
+        const at = Math.min(base.range, Math.max(0, target + dir * nudge))
+        const settled = settleSlider({ ...wide, progress: at / base.range }, width)
+        assert.equal(nearSnapPoint(paneLayout(width, { ...wide, progress: at / base.range })), true)
+        assert.equal(settled.progress, undefined, `${width} ${edge} should settle`)
+        assert.equal(settled.focus, edge)
+      }
+      const rotatedWidth = Math.max(320, width * 0.83)
+      const rotated = paneLayout(rotatedWidth, settleSlider({ ...wide, progress: target / base.range }, width))
+      if (edge === 'notes') near(rotated.inset - rotated.offset, rotated.inset)
+      else if (edge === 'side') near(rotated.inset + rotated.sideX + rotated.side - rotated.offset, rotatedWidth - rotated.inset)
+      else if (edge === 'reading') {
+        // Either still two-pane flush right, or clamped flush left if inner range changed below 0.
+        const screenRight = rotated.inset + rotated.mainX + rotated.main - rotated.offset
+        assert.ok(Math.abs(screenRight - (rotatedWidth - rotated.inset)) < 1 || rotated.offset === 0 || rotated.offset === rotated.range)
+      } else near(rotated.offset, Math.min(rotated.range, rotated.mainX))
+    }
+    // Free positions far from snap points keep exact fractional position.
+    const pointXs = points.map(p => p.x / base.range)
+    for (const f of [0.11, 0.33, 0.67, 0.89]) {
+      if (pointXs.every(x => Math.abs(x - f) * base.range >= threshold * 1.2)) {
+        const free = slide(wide, width, f)
+        assert.equal(nearSnapPoint(paneLayout(width, free)), false)
+        assert.equal(settleSlider(free, width).progress, f)
+      }
+    }
   }
   const frame = paneLayout(1138, initial)
-  near(paneLayout(1138, resizePanes(initial, frame, true, 1138 - 22 - frame.note)).note, 1138)
-  console.log('ok  panorama: full width, divider limits, fit, reset and continuous panning')
+  near(paneLayout(1138, resizePanes(initial, frame, true, frame.width - 22 - frame.note)).note, frame.width)
+  console.log('ok  panorama: uniform 12px inset, pane-edge release snap, full width, limits and continuous panning')
 
   const { clampZoom, contains, documentRect, nearbyPages, nearestPage, PaperScroll, rasterScale, remapY, visibleRect, zoomAnchor } =
     await server.ssrLoadModule('/src/ink/viewport.ts')
@@ -189,6 +230,23 @@ try {
     assert.doesNotMatch(links, /<(img|a|link)\b/)
   }
   console.log('ok  replies and excerpts: inline math, bounded quote and inert external links')
+
+  // Brand mark assets: layered native icons and shared palette.
+  const iconSvg = readFileSync(new URL('../packaging/icon.svg', import.meta.url), 'utf8')
+  assert.ok(iconSvg.includes('viewBox="0 0 1024 1024"') && iconSvg.includes('#1d315f'))
+  assert.ok(readFileSync(new URL('../packaging/icon.icns', import.meta.url)).length > 10000)
+  assert.ok(readFileSync(new URL('../packaging/icon.png', import.meta.url)).length > 10000)
+  const manifest = readFileSync(new URL('../android/app/src/main/AndroidManifest.xml', import.meta.url), 'utf8')
+  assert.ok(manifest.includes('android:icon="@mipmap/ic_launcher"'))
+  const adaptive = readFileSync(new URL('../android/app/src/main/res/mipmap-anydpi-v26/ic_launcher.xml', import.meta.url), 'utf8')
+  assert.ok(adaptive.includes('<monochrome') && adaptive.includes('<foreground') && adaptive.includes('<background'))
+  const hmLayered = JSON.parse(readFileSync(new URL('../harmony/entry/src/main/resources/base/media/layered_image.json', import.meta.url), 'utf8'))
+  assert.equal(hmLayered['layered-image'].background, '$media:icon_background')
+  assert.equal(hmLayered['layered-image'].foreground, '$media:icon_foreground')
+  assert.ok(readFileSync(new URL('../harmony/entry/src/main/module.json5', import.meta.url), 'utf8').includes('$media:layered_image'))
+  const ic = JSON.parse(readFileSync(new URL('../ios/MathNote/AppIcon.icon/icon.json', import.meta.url), 'utf8'))
+  assert.ok(ic.groups.length === 2 && ic.groups.every(g => g.layers[0]['fill-specializations'].length === 2))
+  console.log('ok  brand: Liquid Glass AppIcon.icon, icns, adaptive monochrome and HarmonyOS layered icons')
 } finally {
   await server.close()
 }

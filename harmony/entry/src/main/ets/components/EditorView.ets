@@ -4,7 +4,7 @@ import { deviceInfo } from '@kit.BasicServicesKit';
 import { NotebookController } from '../model/NotebookController';
 import { StudyAccount, StudyAssistant, StudyPage } from '../model/StudyAssistant';
 import { StudyTurn } from '../model/StudyService';
-import { Panorama, Viewpoint } from '../model/Panorama';
+import { Panorama, parsePageNumber, Viewpoint } from '../model/Panorama';
 import { DividerGrip, PanoramaBar } from './PanoramaBar';
 import { QuestionClip, QuestionSource } from '../ink/QuestionSelection';
 import { StudyPanel } from './StudyPanel';
@@ -383,6 +383,22 @@ export struct EditorView {
   }
 
   // ---- Page operations ----
+
+  private jumpController?: CustomDialogController;
+
+  private openJumpDialog(): void {
+    this.getUIContext().getFocusController().clearFocus();
+    this.jumpController = new CustomDialogController({
+      builder: PageJumpDialog({
+        total: this.pageCount,
+        initial: String(this.pageIndex + 1),
+        onJump: (page: number): void => { this.goToPage(page - 1); }
+      }),
+      autoCancel: true,
+      customStyle: true
+    });
+    this.jumpController.open();
+  }
 
   private goToPage(index: number): void {
     const pages = this.controller.currentNotebook().pages;
@@ -786,6 +802,7 @@ export struct EditorView {
       if (!this.showRedo()) {
         MenuItem({ content: '重做' }).enabled(this.canRedo).onClick(() => { this.redo(); })
       }
+      MenuItem({ content: '跳转到页码' }).onClick(() => { this.openJumpDialog(); })
       MenuItem({ content: '新建页面' }).onClick(() => { this.addPage(); })
       MenuItem({ content: this.stylusOnly ? '允许手指书写' : '仅手写笔' })
         .onClick(() => { this.toggleStylusOnly(!this.stylusOnly); })
@@ -814,6 +831,14 @@ export struct EditorView {
       }
       .toolbarAction('重做').id('redo').enabled(this.canRedo).onClick(() => { this.redo(); })
     }
+  }
+
+  @Styles
+  workspacePane() {
+    .height('100%')
+    .border({ width: this.panorama.open ? 1 : 0, radius: this.panorama.open ? 16 : 0,
+      color: $r('sys.color.comp_divider') })
+    .clip(true)
   }
 
   build() {
@@ -925,7 +950,8 @@ export struct EditorView {
           }
           this.paperCanvas()
         }
-        .width(this.windowWidth > 0 ? this.panorama.layout.note : '100%').height('100%').clip(true)
+        .width(this.windowWidth > 0 ? this.panorama.layout.note : '100%').workspacePane()
+        .id(this.panorama.open ? 'pane-notes' : '')
         .translate({ x: -this.panorama.layout.offset })
         .animation({ duration: this.panorama.glide ? 220 : 0, curve: Curve.EaseInOut })
         if (this.panorama.open) {
@@ -939,7 +965,7 @@ export struct EditorView {
               onClose: () => { this.closePanel(false); }
             })
           }
-          .width(this.panorama.layout.main).height('100%').clip(true)
+          .width(this.panorama.layout.main).workspacePane().id('pane-main')
           .translate({ x: this.panorama.layout.mainX - this.panorama.layout.offset })
           .animation({ duration: this.panorama.glide ? 220 : 0, curve: Curve.EaseInOut })
           Column() {
@@ -957,7 +983,7 @@ export struct EditorView {
               onClose: () => { this.closePanel(true); }
             })
           }
-          .width(this.panorama.layout.side).height('100%').clip(true)
+          .width(this.panorama.layout.side).workspacePane().id('pane-side')
           .translate({ x: this.panorama.layout.sideX - this.panorama.layout.offset })
           .animation({ duration: this.panorama.glide ? 220 : 0, curve: Curve.EaseInOut })
           DividerGrip({ panorama: this.panorama, first: true })
@@ -965,8 +991,9 @@ export struct EditorView {
         }
       }
       .layoutWeight(1)
-      .width('100%').clip(true)
-      .backgroundColor($r('sys.color.background_secondary'))
+      .width(this.windowWidth > 0 ? this.panorama.layout.width : '100%').clip(true)
+      .margin({ top: this.panorama.layout.inset, bottom: this.panorama.layout.inset })
+      .backgroundColor($r('sys.color.background_primary'))
     }
     .width('100%')
     .height('100%')
@@ -1012,5 +1039,51 @@ export struct EditorView {
     .layoutWeight(1)
     .height('100%')
     .clip(true)
+  }
+}
+
+@CustomDialog
+struct PageJumpDialog {
+  controller?: CustomDialogController;
+  @Prop total: number = 1;
+  @Prop initial: string = '';
+  onJump: (page: number) => void = () => {};
+  @State text: string = '';
+  @State error: string = '';
+
+  aboutToAppear(): void {
+    this.text = this.initial;
+  }
+
+  private submit(): void {
+    const n = parsePageNumber(this.text, this.total);
+    if (n < 1) {
+      this.error = `请输入 1 到 ${this.total} 之间的整数页码`;
+      return;
+    }
+    this.onJump(n);
+    this.controller?.close();
+  }
+
+  build() {
+    Column({ space: 12 }) {
+      Text('跳转到页码').fontSize(17).fontWeight(FontWeight.Medium).fontColor($r('sys.color.font_primary'))
+        .width('100%')
+      TextInput({ placeholder: `1 - ${this.total}`, text: $$this.text })
+        .type(InputType.Number).width('100%').height(44).id('jump-page-input')
+        .accessibilityText('目标页码')
+        .onSubmit(() => { this.submit(); })
+      if (this.error) {
+        Text(this.error).fontSize(12).fontColor($r('sys.color.warning')).width('100%')
+      }
+      Row({ space: 12 }) {
+        Button('取消').layoutWeight(1).height(40).buttonStyle(ButtonStyleMode.TEXTUAL)
+          .onClick(() => { this.controller?.close(); })
+        Button('跳转').layoutWeight(1).height(40).onClick(() => { this.submit(); })
+      }.width('100%')
+    }
+    .padding(20).width(290)
+    .backgroundColor($r('sys.color.comp_background_primary'))
+    .borderRadius(20)
   }
 }

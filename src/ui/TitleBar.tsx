@@ -54,6 +54,7 @@ interface TitleBarProps {
   onZoom: (scale: number) => void
   onClear: () => void
   onOpenSettings: () => void
+  onJumpPage: () => void
   onOpenAppearance: () => void
   debug: boolean
   onToggleDebug: () => void
@@ -138,7 +139,7 @@ export function TitleBar(props: TitleBarProps) {
             <div id="more-actions" className="title-menu" popover="auto" ref={moreMenu}
               onClick={() => moreMenu.current?.hidePopover()}>
               {view.state.open && <>
-                {view.layout.width >= 920 && <button onClick={view.toggleFit}>
+                {view.layout.canFit && <button onClick={view.toggleFit}>
                   {view.layout.fitted ? <Columns2 /> : <Columns3 />}
                   {view.layout.fitted ? '全景滚动' : '三栏同屏'}
                 </button>}
@@ -148,6 +149,7 @@ export function TitleBar(props: TitleBarProps) {
                 <button onClick={view.reset}><RotateCcw />恢复默认宽度</button>
                 <hr />
               </>}
+              <button onClick={props.onJumpPage} disabled={props.infinite}><BookOpen/>跳转到页码<kbd>{shortcut}G</kbd></button>
               <button onClick={props.onOpenAppearance}><Palette/>主题色</button>
               <button onClick={props.onOpenSettings}><Settings/>设置</button>
               <button onClick={props.onToggleDebug}><Bug/>{props.debug ? '隐藏' : '显示'}调试信息</button>

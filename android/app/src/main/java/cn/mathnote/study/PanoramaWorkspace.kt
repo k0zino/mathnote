@@ -13,10 +13,12 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.*
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
@@ -26,7 +28,9 @@ import kotlin.math.roundToInt
  * interactive while drawing only a thin line and a small hollow thumb. */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-internal fun PanoramaSlider(state: Panorama, width: Float, modifier: Modifier, update: (Panorama) -> Unit) {
+internal fun PanoramaSlider(
+    state: Panorama, width: Float, modifier: Modifier, update: ((Panorama) -> Panorama) -> Unit,
+) {
     val colors = MaterialTheme.colorScheme
     val focus = LocalFocusManager.current
     val layout = PaneLayout(width, state)
@@ -34,8 +38,10 @@ internal fun PanoramaSlider(state: Panorama, width: Float, modifier: Modifier, u
         value = layout.fraction,
         onValueChange = { value ->
             focus.clearFocus()
-            update(state.slide(width, value))
+            update { it.slide(width, value) }
         },
+        // A track tap can change the value and finish before recomposition.
+        onValueChangeFinished = { update { it.settleSlider(width) } },
         modifier = modifier.height(48.dp).padding(horizontal = 8.dp)
             .semantics { contentDescription = "左右移动视角" },
         thumb = {
@@ -63,26 +69,31 @@ internal fun PanoramaWorkspace(
         val animated by animateFloatAsState(layout.offset,
             animationSpec = if (direct) snap() else tween(220), label = "panorama")
         val offset = if (direct) layout.offset else animated
+        val shape = MaterialTheme.shapes.large
+        val outline = MaterialTheme.colorScheme.outlineVariant
+        val pane = if (state.open) Modifier.clip(shape).border(1.dp, outline, shape) else Modifier.clipToBounds()
         fun Modifier.pane(x: Float, width: Float) = absoluteOffset {
             IntOffset(((x - offset) * density).roundToInt(), 0)
-        }.width(width.dp).fillMaxHeight().clipToBounds()
+        }.width(width.dp).fillMaxHeight().then(pane)
 
-        Box(Modifier.pane(0f, layout.note)) { notes() }
-        if (state.open) {
-            Box(Modifier.pane(layout.mainX, layout.main)) {
-                chat(false) {
-                    if (offset > layout.mainX + 1 || offset + layout.width < layout.mainX + layout.main - 1)
-                        update(state.show(Viewpoint.Main))
+        Box(Modifier.fillMaxSize().padding(layout.inset.dp).clipToBounds()) {
+            Box(Modifier.pane(0f, layout.note).testTag("pane-notes")) { notes() }
+            if (state.open) {
+                Box(Modifier.pane(layout.mainX, layout.main).testTag("pane-main")) {
+                    chat(false) {
+                        if (offset > layout.mainX + 1 || offset + layout.width < layout.mainX + layout.main - 1)
+                            update(state.show(Viewpoint.Main))
+                    }
                 }
-            }
-            Box(Modifier.pane(layout.sideX, layout.side)) {
-                chat(true) { if (offset < layout.range - 1) update(state.show(Viewpoint.Side)) }
-            }
-            for (first in listOf(true, false)) {
-                val center = (if (first) layout.mainX else layout.sideX) - layout.gap / 2
-                DividerGrip(first, state, layout, { focus.clearFocus(); update(it) },
-                    Modifier.align(Alignment.CenterStart)
-                        .absoluteOffset { IntOffset(((center - offset - 16) * density).roundToInt(), 0) })
+                Box(Modifier.pane(layout.sideX, layout.side).testTag("pane-side")) {
+                    chat(true) { if (offset < layout.range - 1) update(state.show(Viewpoint.Side)) }
+                }
+                for (first in listOf(true, false)) {
+                    val center = (if (first) layout.mainX else layout.sideX) - layout.gap / 2
+                    DividerGrip(first, state, layout, { focus.clearFocus(); update(it) },
+                        Modifier.align(Alignment.CenterStart)
+                            .absoluteOffset { IntOffset(((center - offset - 16) * density).roundToInt(), 0) })
+                }
             }
         }
     }
@@ -96,7 +107,10 @@ private fun DividerGrip(
     val latest by rememberUpdatedState(layout)
     val current by rememberUpdatedState(state)
     var active by remember { mutableStateOf(false) }
-    val reset = { update(if (layout.fitted) state.copy(fitted = Dividers()) else state.copy(wide = Dividers())) }
+    val reset = {
+        val reading = state.show(Viewpoint.Reading)
+        update(if (layout.fitted) reading.copy(fitted = Dividers()) else reading.copy(wide = Dividers()))
+    }
     Box(modifier.size(32.dp, 92.dp).semantics {
         contentDescription = if (first) "调整笔记与主对话宽度" else "调整主对话与旁聊宽度"
         customActions = listOf(

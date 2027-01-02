@@ -13,15 +13,15 @@ struct PanoramaWorkspace<Notes: View, Chat: View>: View {
             let frame = PaneLayout(width: geometry.size.width, state: state)
             HStack(spacing: frame.gap) {
                 notes(frame.note)
-                    .frame(width: frame.note).clipped().contentShape(Rectangle())
+                    .workspacePane(width: frame.note, framed: state.open, identifier: "pane-notes")
                     .accessibilityHidden(frame.offset >= frame.note)
                 if state.open {
                     chat(false, frame.offset <= frame.mainX + 1 && frame.offset + frame.width >= frame.mainX + frame.main - 1)
-                        .frame(width: frame.main).clipped().contentShape(Rectangle())
+                        .workspacePane(width: frame.main, identifier: "pane-main")
                         .accessibilityHidden(frame.offset + frame.width <= frame.mainX ||
                                              frame.offset >= frame.mainX + frame.main)
                     chat(true, frame.offset >= frame.range - 1)
-                        .frame(width: frame.side).clipped().contentShape(Rectangle())
+                        .workspacePane(width: frame.side, identifier: "pane-side")
                         .accessibilityHidden(frame.offset + frame.width <= frame.sideX)
                 }
             }
@@ -33,12 +33,33 @@ struct PanoramaWorkspace<Notes: View, Chat: View>: View {
                         .offset(x: frame.sideX - frame.gap / 2 - 17)
                 }
             }
-            .frame(width: frame.width, alignment: .leading)
+            .frame(width: frame.total, height: max(0, geometry.size.height - 2 * frame.inset))
             .offset(x: -frame.offset)
             .animation(state.progress != nil || reduceMotion || !state.open || frame.fitted
                        ? nil : .easeInOut(duration: 0.22), value: frame.offset)
+            .frame(width: frame.width, alignment: .leading)
+            .clipped()
+            .contentShape(Rectangle())
+            .padding(frame.inset)
         }
         .clipped()
+    }
+}
+
+private extension View {
+    func workspacePane(width: CGFloat, framed: Bool = true, identifier: String) -> some View {
+        let shape = RoundedRectangle(cornerRadius: framed ? 16 : 0, style: .continuous)
+        return frame(width: width)
+            .frame(maxHeight: .infinity)
+            .clipShape(shape)
+            .contentShape(shape)
+            .overlay {
+                if framed {
+                    shape.strokeBorder(Theme.borderStrong, lineWidth: 1).allowsHitTesting(false)
+                }
+            }
+            .accessibilityElement(children: .contain)
+            .accessibilityIdentifier(identifier)
     }
 }
 
@@ -60,6 +81,7 @@ private struct DividerGrip: View {
                 })
             .onTapGesture(count: 2) {
                 if layout.fitted { state.fitted = .zero } else { state.wide = .zero }
+                state.show(.reading)
             }
             .accessibilityElement()
             .accessibilityLabel(first ? "调整笔记与主对话宽度" : "调整主对话与旁聊宽度")
@@ -81,14 +103,20 @@ struct PanoramaSlider: View {
     var body: some View {
         let frame = PaneLayout(width: width, state: state)
         let position = frame.range > 0 ? frame.offset / frame.range :
-            (state.focus == .side ? 1 : state.focus == .main ? 0.5 : 0)
+            (state.focus == .side ? 1 : state.focus == .main || state.focus == .mainStart ? 0.5 : 0)
+        let nearSnap = state.progress != nil && Panorama.nearSnapPoint(frame)
         GeometryReader { geometry in
             let track = max(1, geometry.size.width - 24)
             ZStack(alignment: .leading) {
                 Capsule().fill(Color(uiColor: .secondaryLabel).opacity(0.78))
                     .frame(width: track, height: 1.5).offset(x: 12)
-                Circle().fill(Theme.surface)
-                    .overlay(Circle().strokeBorder(start == nil ? Theme.text : Theme.accent, lineWidth: 1.7))
+                ZStack {
+                    Circle().fill(Theme.surface)
+                        .overlay(Circle().strokeBorder(start == nil && !nearSnap ? Theme.text : Theme.accent, lineWidth: 1.7))
+                    if nearSnap {
+                        Circle().fill(Theme.accent).frame(width: 4.5, height: 4.5)
+                    }
+                }
                     .frame(width: 15, height: 15)
                     .scaleEffect(start == nil ? 1 : 1.16)
                     .offset(x: 4.5 + track * position)
@@ -103,13 +131,14 @@ struct PanoramaSlider: View {
                     let near = abs(value.startLocation.x - 12 - base * track) <= 12
                     let fraction = near ? base + value.translation.width / track : (value.location.x - 12) / track
                     state.slide(width: width, fraction: fraction)
-                })
+                }
+                .onEnded { _ in state.settleSlider(width: width) })
         }
         .frame(width: width >= 1050 ? 142 : width >= 510 ? 116 : 94, height: 44)
         .accessibilityElement()
         .accessibilityLabel("左右移动视角")
         .accessibilityValue("\(Int(position * 100))%")
-        .accessibilityHint("向左看笔记，向右看旁聊")
+        .accessibilityHint("向左看笔记，向右看旁聊。靠近栏边松手可自动对齐")
         .accessibilityAdjustableAction { direction in
             state.slide(width: width, fraction: position + (direction == .increment ? 0.1 : -0.1))
         }

@@ -2,6 +2,7 @@ package cn.mathnote.study
 
 import cn.mathnote.ink.QuestionSource
 
+import kotlin.math.abs
 import org.junit.Assert.*
 import org.junit.Test
 
@@ -12,11 +13,14 @@ class PanoramaTest {
         for (width in listOf(740f, 800f, 1138f, 1280f, 1600f)) {
             val frame = PaneLayout(width, initial)
             assertEquals(0f, frame.offset, .001f)
-            assertEquals(width, frame.mainX + frame.main, .001f)
+            assertEquals(12f, frame.inset, .001f)
+            assertEquals(width - 24f, frame.width, .001f)
+            assertEquals(width - 12f, frame.inset + frame.mainX + frame.main - frame.offset, .001f)
+            assertEquals(12f, frame.inset - frame.offset, .001f)
             val side = PaneLayout(width, initial.show(Viewpoint.Side))
             assertEquals(frame.note, side.note, .001f)
             assertEquals(frame.main, side.main, .001f)
-            assertEquals(width, side.sideX + side.side - side.offset, .001f)
+            assertEquals(width - 12f, side.inset + side.sideX + side.side - side.offset, .001f)
         }
     }
 
@@ -77,8 +81,8 @@ class PanoramaTest {
         assertEquals(Viewpoint.Reading, next.focus)
         for (width in listOf(392f, 1000f, 1280f)) {
             val frame = PaneLayout(width, next)
-            assertEquals(width, frame.mainX + frame.main - frame.offset, .001f)
-            assertTrue(frame.sideX - frame.offset > width)
+            assertEquals(frame.width, frame.mainX + frame.main - frame.offset, .001f)
+            assertTrue(frame.inset + frame.sideX - frame.offset >= width - .01f)
         }
     }
 
@@ -87,14 +91,14 @@ class PanoramaTest {
             val base = PaneLayout(w, initial)
             val atMin = initial.resize(base, true, base.main - 280)
             val edge = PaneLayout(w, atMin)
-            val wide = atMin.resize(edge, true, w - 36 - edge.note)
+            val wide = atMin.resize(edge, true, edge.width - edge.note)
             val full = PaneLayout(w, wide)
-            assertEquals(w, full.note, .001f)
+            assertEquals(full.width, full.note, .001f)
             assertEquals(280f, full.main, .001f)
             assertEquals(base.side, full.side, .001f)
             assertEquals(0f, full.offset, .001f)
             assertEquals(full.range, PaneLayout(w, wide.slide(w, 1f)).offset, .001f)
-            val back = PaneLayout(w, wide.resize(full, true, base.note - w))
+            val back = PaneLayout(w, wide.resize(full, true, base.note - full.note))
             assertEquals(base.note, back.note, .001f)
             assertEquals(base.main, back.main, .001f)
             assertEquals(base.range, back.range, .001f)
@@ -102,7 +106,7 @@ class PanoramaTest {
                 val fit = wide.copy(fit = true)
                 val locked = PaneLayout(w, fit.resize(PaneLayout(w, fit), true, w))
                 assertEquals(0f, locked.range, .001f)
-                assertEquals(w, locked.sideX + locked.side, .001f)
+                assertEquals(locked.width, locked.sideX + locked.side, .001f)
             }
         }
     }
@@ -113,12 +117,36 @@ class PanoramaTest {
             val w = listOf(320f, 375f, 580f, 738f, 1000f, 1280f)[i % 6]
             state = state.copy(fit = i % 5 == 0)
             val frame = PaneLayout(w, state)
-            assertTrue(frame.note in 299.99f..w + .01f)
-            assertTrue(frame.main in 279.99f..w + .01f)
-            assertTrue(frame.side in 279.99f..w + .01f)
+            assertTrue(frame.note >= minOf(300f, frame.width) - .01f && frame.note <= frame.width + .01f)
+            assertTrue(frame.main >= minOf(280f, frame.width) - .01f && frame.main <= frame.width + .01f)
+            assertTrue(frame.side >= minOf(280f, frame.width) - .01f && frame.side <= frame.width + .01f)
             assertTrue(frame.offset in -.01f..frame.range + .01f)
             state = state.resize(frame, i % 4 < 2, (i % 9 - 4) * 204.8f)
             state = state.pan(PaneLayout(w, state), (i % 13 - 2) * 67f)
+        }
+    }
+
+
+    @Test fun sliderSnapsOnReleaseToExclusiveEdgesAndKeepsFreePositions() {
+        for (viewport in listOf(392f, 740f, 1138f, 1280f, 1600f)) {
+            val frame = PaneLayout(viewport, initial)
+            val points = initial.snapPoints(frame)
+            val threshold = (frame.range * .07f).coerceIn(24f, 48f)
+            for (i in points.indices) for (j in i + 1 until points.size) {
+                assertTrue(abs(points[i].second - points[j].second) >= threshold * 2.4f - .01f)
+            }
+            for ((edge, x) in points) {
+                val nudge = minOf(8f, frame.range * .01f)
+                val settled = initial.copy(progress = ((x - nudge).coerceAtLeast(0f)) / frame.range).settleSlider(viewport)
+                assertEquals(edge, settled.focus)
+                assertNull(settled.progress)
+            }
+            val fraction = .43f
+            val fx = fraction * frame.range
+            if (points.all { abs(it.second - fx) >= threshold * 1.5f }) {
+                val free = initial.slide(viewport, fraction)
+                assertEquals(free.progress, free.settleSlider(viewport).progress)
+            }
         }
     }
 
